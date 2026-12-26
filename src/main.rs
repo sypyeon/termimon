@@ -13,7 +13,6 @@ mod scanner;
 mod screen;
 mod sprite;
 
-use std::collections::HashMap;
 use std::io::{self, IsTerminal, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -68,16 +67,10 @@ fn run() -> Result<u8> {
     let options: Vec<_> = std::env::args().skip(1).collect();
     match options.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         [] => run_shell(),
-        [option @ ("-select" | "--select" | "-dex" | "--dex")] => {
-            let levels = match option.ends_with("dex") {
-                true => Some(growth::levels()?),
-                false => None,
-            };
-            match select(levels)? {
-                Some(partner) => println!("{} 선택 완료!", partner.name),
-                None => println!("선택하지 않고 닫았어요."),
-            }
-            Ok(0)
+        ["-select" | "--select"] => Ok(report(select()?)),
+        ["-dex" | "--dex"] => {
+            let current = current_kind()?;
+            Ok(report(pick(Gallery::dex(current, growth::levels()?))?))
         }
         ["-pet" | "--pet", choice @ ("on" | "off")] => {
             let hidden = choice == "off";
@@ -101,20 +94,31 @@ fn run() -> Result<u8> {
     }
 }
 
-/// Lets the user pick a partner and saves it.
-///
-/// Offers only the monsters in `levels`, if given.
-fn select(levels: Option<HashMap<String, u32>>) -> Result<Option<Partner>> {
-    let file = partner::path()?;
-    let current = partner::load(&file).map_or(Kind::Pokemon, |p| p.kind);
-    let chosen = gallery::choose(match levels {
-        Some(levels) => Gallery::dex(current, levels),
-        None => Gallery::new(current),
-    })?;
+fn report(chosen: Option<Partner>) -> u8 {
+    match chosen {
+        Some(partner) => println!("{} 선택 완료!", partner.name),
+        None => println!("선택하지 않고 닫았어요."),
+    }
+    0
+}
+
+/// Lets the user pick any monster as partner.
+fn select() -> Result<Option<Partner>> {
+    pick(Gallery::new(current_kind()?))
+}
+
+/// Lets the user pick a partner from a gallery and saves it.
+fn pick(gallery: Gallery) -> Result<Option<Partner>> {
+    let chosen = gallery::choose(gallery)?;
     if let Some(partner) = &chosen {
-        partner::save(&file, partner)?;
+        partner::save(&partner::path()?, partner)?;
     }
     Ok(chosen)
+}
+
+fn current_kind() -> Result<Kind> {
+    let current = partner::load(&partner::path()?);
+    Ok(current.map_or(Kind::Pokemon, |p| p.kind))
 }
 
 /// Redraws the saved picture, in case a newer version draws it better.
@@ -141,7 +145,7 @@ fn run_shell() -> Result<u8> {
     let partner_file = partner::path()?;
     let hidden_file = partner::hidden_path()?;
     if partner::load(&partner_file).is_none() {
-        select(None)?;
+        select()?;
     }
 
     let (cols, rows) = terminal::size()?;
