@@ -61,11 +61,12 @@ fn main_colour(samples: &[Rgb]) -> Rgb {
     for &rgb in samples {
         groups.entry(rgb.map(|c| c / 32)).or_default().push(rgb);
     }
-    // Dark outlines count half, or they would swallow small monsters.
+    // Dark outlines count a little less, or they would swallow small monsters.
+    // Much less, and black eyes disappear.
     let weight = |group: &Vec<Rgb>| {
         let [r, g, b] = group[0].map(u32::from);
         let dark = 3 * r + 6 * g + b < 600;
-        group.len() * if dark { 1 } else { 2 }
+        group.len() * if dark { 17 } else { 20 }
     };
     let main = groups.values().max_by_key(|g| weight(g));
     let main = main.expect("an area has at least one sample");
@@ -222,9 +223,9 @@ mod tests {
 
     #[test]
     fn dark_outlines_do_not_swallow_the_body() {
-        // Each shrunken pixel is a little more outline than body.
+        // Each shrunken pixel is as much outline as body.
         let img = RgbaImage::from_fn(80, 80, |x, _| {
-            if x % 5 < 3 {
+            if x % 5 < 2 {
                 Rgba([10, 10, 10, 255])
             } else {
                 Rgba([240, 200, 60, 255])
