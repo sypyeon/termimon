@@ -28,7 +28,12 @@ pub enum Kind {
 }
 
 impl Kind {
-    pub fn folder(self) -> &'static str {
+    /// Tells monsters apart across Pokémon and Digimon.
+    pub fn key(self, id: u32) -> String {
+        format!("{}-{id}", self.folder())
+    }
+
+    fn folder(self) -> &'static str {
         match self {
             Kind::Pokemon => "pokemon",
             Kind::Digimon => "digimon",
@@ -55,6 +60,10 @@ impl Monster {
             image_url,
             names: format!("{name}\n{other_name}").to_lowercase(),
         }
+    }
+
+    pub fn key(&self) -> String {
+        self.kind.key(self.id)
     }
 
     /// Whether a search finds it by part of a name or the start of its number.

@@ -13,6 +13,7 @@ mod scanner;
 mod screen;
 mod sprite;
 
+use std::collections::HashMap;
 use std::io::{self, IsTerminal, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -23,6 +24,7 @@ use std::time::{Duration, Instant, SystemTime};
 use crossterm::terminal;
 use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 
+use gallery::Gallery;
 use monsters::{Kind, Store};
 use overlay::Overlay;
 use partner::Partner;
@@ -66,8 +68,12 @@ fn run() -> Result<u8> {
     let options: Vec<_> = std::env::args().skip(1).collect();
     match options.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         [] => run_shell(),
-        ["-select" | "--select"] => {
-            match select()? {
+        [option @ ("-select" | "--select" | "-dex" | "--dex")] => {
+            let levels = match option.ends_with("dex") {
+                true => Some(growth::levels()?),
+                false => None,
+            };
+            match select(levels)? {
                 Some(partner) => println!("{} 선택 완료!", partner.name),
                 None => println!("선택하지 않고 닫았어요."),
             }
@@ -91,15 +97,20 @@ fn run() -> Result<u8> {
             println!("{}", growth::status()?);
             Ok(0)
         }
-        _ => Err("사용법: termimon [-select | -game | -status | -pet on|off]".into()),
+        _ => Err("사용법: termimon [-select | -dex | -game | -status | -pet on|off]".into()),
     }
 }
 
 /// Lets the user pick a partner and saves it.
-fn select() -> Result<Option<Partner>> {
+///
+/// Offers only the monsters in `levels`, if given.
+fn select(levels: Option<HashMap<String, u32>>) -> Result<Option<Partner>> {
     let file = partner::path()?;
     let current = partner::load(&file).map_or(Kind::Pokemon, |p| p.kind);
-    let chosen = gallery::choose(current)?;
+    let chosen = gallery::choose(match levels {
+        Some(levels) => Gallery::dex(current, levels),
+        None => Gallery::new(current),
+    })?;
     if let Some(partner) = &chosen {
         partner::save(&file, partner)?;
     }
@@ -130,7 +141,7 @@ fn run_shell() -> Result<u8> {
     let partner_file = partner::path()?;
     let hidden_file = partner::hidden_path()?;
     if partner::load(&partner_file).is_none() {
-        select()?;
+        select(None)?;
     }
 
     let (cols, rows) = terminal::size()?;
