@@ -43,9 +43,8 @@ pub fn folder() -> Result<PathBuf> {
 }
 
 impl Partner {
-    /// Tells monsters apart across Pokémon and Digimon.
     pub fn key(&self) -> String {
-        format!("{}-{}", self.kind.folder(), self.id)
+        self.kind.key(self.id)
     }
 }
 

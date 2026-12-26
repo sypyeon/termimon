@@ -26,6 +26,7 @@ use std::time::{Duration, Instant, SystemTime};
 use crossterm::terminal;
 use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 
+use gallery::Gallery;
 use graphics::Support;
 use look::Frames;
 use monsters::{Kind, Store};
@@ -71,12 +72,10 @@ fn run() -> Result<u8> {
     let options: Vec<_> = std::env::args().skip(1).collect();
     match options.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         [] => run_shell(),
-        ["-select" | "--select"] => {
-            match select()? {
-                Some(partner) => println!("{} 선택 완료!", partner.name),
-                None => println!("선택하지 않고 닫았어요."),
-            }
-            Ok(0)
+        ["-select" | "--select"] => Ok(report(select()?)),
+        ["-dex" | "--dex"] => {
+            let current = current_kind()?;
+            Ok(report(pick(Gallery::dex(current, growth::levels()?))?))
         }
         ["-pet" | "--pet", choice @ ("on" | "off")] => {
             let hidden = choice == "off";
@@ -103,19 +102,37 @@ fn run() -> Result<u8> {
             println!("{}", growth::status()?);
             Ok(0)
         }
-        _ => Err("사용법: termimon [-select | -game | -status | -pet on|off]".into()),
+        _ => Err(
+            "사용법: termimon [-desktop | -select | -dex | -game | -status | -pet on|off]".into(),
+        ),
     }
 }
 
-/// Lets the user pick a partner and saves it.
+fn report(chosen: Option<Partner>) -> u8 {
+    match chosen {
+        Some(partner) => println!("{} 선택 완료!", partner.name),
+        None => println!("선택하지 않고 닫았어요."),
+    }
+    0
+}
+
+/// Lets the user pick any monster as partner.
 fn select() -> Result<Option<Partner>> {
-    let file = partner::path()?;
-    let current = partner::load(&file).map_or(Kind::Pokemon, |p| p.kind);
-    let chosen = gallery::choose(current)?;
+    pick(Gallery::new(current_kind()?))
+}
+
+/// Lets the user pick a partner from a gallery and saves it.
+fn pick(gallery: Gallery) -> Result<Option<Partner>> {
+    let chosen = gallery::choose(gallery)?;
     if let Some(partner) = &chosen {
-        partner::save(&file, partner)?;
+        partner::save(&partner::path()?, partner)?;
     }
     Ok(chosen)
+}
+
+fn current_kind() -> Result<Kind> {
+    let current = partner::load(&partner::path()?);
+    Ok(current.map_or(Kind::Pokemon, |p| p.kind))
 }
 
 /// Redraws the saved picture, in case a newer version draws it better.

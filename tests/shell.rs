@@ -481,3 +481,17 @@ fn desktop_pet_explains_a_missing_desktop() {
     s.wait_for("reason", |t| t.contains("화면에 연결할 수 없어요"));
     assert_eq!(s.exit_code(), 1);
 }
+
+#[test]
+fn dex_lists_raised_monsters_and_brings_one_back() {
+    let home = Home::with_partner();
+    let growth = r#"{"since":0,"counted":[],"days":{},"exp":{"pokemon-25":160}}"#;
+    std::fs::write(home.partner().with_file_name("growth.json"), growth).unwrap();
+    let mut s = Session::start(&home, &["-dex"], &[]);
+    s.wait_for("dex", |t| {
+        t.contains("Lv.5 피카츄") && !t.contains("이상해씨") && has_pet(t)
+    });
+    s.type_line("");
+    s.wait_for("confirmation", |t| t.contains("피카츄 선택 완료"));
+    assert_eq!(saved_name(&home).as_deref(), Some("피카츄"));
+}

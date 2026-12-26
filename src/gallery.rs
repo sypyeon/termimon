@@ -48,6 +48,8 @@ pub struct Gallery {
     query: String,
     /// Index among the monsters matching the search.
     selected: usize,
+    /// For the dex: the level of each monster to show, by `Monster::key`.
+    levels: Option<HashMap<String, u32>>,
 }
 
 impl Gallery {
@@ -57,10 +59,22 @@ impl Gallery {
             lists: HashMap::new(),
             query: String::new(),
             selected: 0,
+            levels: None,
         }
     }
 
-    pub fn set_list(&mut self, kind: Kind, list: List) {
+    /// Shows only monsters with a level.
+    pub fn dex(kind: Kind, levels: HashMap<String, u32>) -> Self {
+        Gallery {
+            levels: Some(levels),
+            ..Gallery::new(kind)
+        }
+    }
+
+    pub fn set_list(&mut self, kind: Kind, mut list: List) {
+        if let (Some(levels), Ok(list)) = (&self.levels, &mut list) {
+            list.retain(|m| levels.contains_key(&m.key()));
+        }
         self.lists.insert(kind, list);
     }
 
@@ -161,6 +175,7 @@ impl Gallery {
         let message = match self.lists.get(&self.kind) {
             None => Some("불러오는 중…"),
             Some(Err(e)) => Some(e.as_str()),
+            Some(Ok(all)) if all.is_empty() => Some("아직 함께한 몬스터가 없어요"),
             Some(Ok(_)) if found.is_empty() => Some("찾는 몬스터가 없어요"),
             Some(Ok(_)) => None,
         };
@@ -194,7 +209,11 @@ impl Gallery {
             if is_selected {
                 push(&mut out, format_args!("\x1b[7m"));
             }
-            let name = format!(" {} {} ", monster.id, monster.name);
+            let level = self.levels.as_ref().and_then(|l| l.get(&monster.key()));
+            let name = match level {
+                Some(level) => format!(" Lv.{level} {} ", monster.name),
+                None => format!(" {} {} ", monster.id, monster.name),
+            };
             centred(&mut out, (row + PICTURE_HEIGHT, col), &name);
             push(&mut out, format_args!("\x1b[m"));
         }
@@ -271,8 +290,8 @@ impl Drop for CloseOnDrop {
     }
 }
 
-/// Opens the gallery and returns the choice, or `None` if it was closed.
-pub fn choose(start: Kind) -> Result<Option<Partner>> {
+/// Opens a gallery and returns the choice, or `None` if it was closed.
+pub fn choose(gallery: Gallery) -> Result<Option<Partner>> {
     if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
         return Err(crate::NOT_A_TERMINAL.into());
     }
@@ -282,7 +301,7 @@ pub fn choose(start: Kind) -> Result<Option<Partner>> {
     start_downloads(&store, &queue.0, &loaded);
 
     let _screen = FullScreen::enter()?;
-    browse(Gallery::new(start), &queue.0, &inbox)
+    browse(gallery, &queue.0, &inbox)
 }
 
 fn start_downloads(store: &Arc<Store>, queue: &Arc<Queue>, loaded: &Sender<Loaded>) {
@@ -504,6 +523,23 @@ mod tests {
             g.visible(SIZE).iter().map(|m| m.id).collect::<Vec<_>>(),
             (9..=16).collect::<Vec<_>>()
         );
+    }
+
+    #[test]
+    fn dex_shows_only_raised_monsters_with_their_level() {
+        let levels = HashMap::from([("pokemon-3".to_owned(), 12)]);
+        let mut g = Gallery::dex(Kind::Pokemon, levels);
+        let named = |id| Monster::new(Kind::Pokemon, id, &format!("몬스터{id}"), "", String::new());
+        g.set_list(Kind::Pokemon, Ok((1..=5).map(named).collect()));
+        g.set_list(Kind::Digimon, Ok(vec![]));
+        let page = show(&g, SIZE);
+        assert!(
+            page.contains("Lv.12 몬스터3") && !page.contains("몬스터1"),
+            "{page}"
+        );
+        assert_eq!(chosen(&mut g), Some(3));
+        press(&mut g, &[Tab]);
+        assert!(show(&g, SIZE).contains("아직 함께한 몬스터가 없어요"));
     }
 
     #[test]

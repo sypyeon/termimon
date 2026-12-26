@@ -39,8 +39,9 @@ const RIGHT_BUTTON: u8 = 3;
 /// Moving the pointer less than this is still a click.
 const CLICK_SLACK: i32 = 4;
 
-const MENU: [(&str, Action); 3] = [
+const MENU: [(&str, Action); 4] = [
     ("파트너 바꾸기", Action::Open("-select")),
+    ("도감", Action::Open("-dex")),
     ("게임하기", Action::Open("-game")),
     ("끝내기", Action::Quit),
 ];

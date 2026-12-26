@@ -171,6 +171,13 @@ fn bar(done: u64, total: u64) -> String {
         .collect()
 }
 
+/// The level of every monster that earned anything, by `Partner::key`.
+pub fn levels() -> Result<HashMap<String, u32>> {
+    let growth = update(&growth_file()?, now().saturating_sub(HEAD_START), |_| {})?;
+    let earned = growth.exp.into_iter().filter(|(_, exp)| *exp > 0);
+    Ok(earned.map(|(key, exp)| (key, level(exp))).collect())
+}
+
 /// Counts new work everywhere, then describes the partner.
 pub fn status() -> Result<String> {
     let partner = partner::load(&partner::path()?).ok_or(NO_PARTNER)?;
