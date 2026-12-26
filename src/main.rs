@@ -4,6 +4,7 @@ mod games;
 mod github;
 mod growth;
 mod http;
+mod menu;
 mod monsters;
 mod overlay;
 mod partner;
@@ -28,6 +29,7 @@ use overlay::Overlay;
 use partner::Partner;
 use pet::Pet;
 use random::Random;
+use screen::FullScreen;
 use sprite::Colours;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
@@ -65,6 +67,7 @@ fn run() -> Result<u8> {
     let _ = refresh_picture();
     let options: Vec<_> = std::env::args().skip(1).collect();
     match options.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+        [] if std::env::var_os(MARKER).is_some() => main_menu(),
         [] => run_shell(),
         ["-select" | "--select"] => {
             match select()? {
@@ -120,10 +123,41 @@ fn refresh_picture() -> Result<()> {
     Ok(())
 }
 
-fn run_shell() -> Result<u8> {
-    if std::env::var_os(MARKER).is_some() {
-        return Err("이 터미널에서 이미 실행 중이에요 (끝내려면 exit)".into());
+/// Opens when termimon is run inside itself.
+fn main_menu() -> Result<u8> {
+    if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
+        return Err(NOT_A_TERMINAL.into());
     }
+    let hidden_file = partner::hidden_path()?;
+    let mut selected = 0;
+    loop {
+        let Some(partner) = partner::load(&partner::path()?) else {
+            // Nothing else is possible without one.
+            match select()? {
+                Some(_) => continue,
+                None => return Ok(0),
+            }
+        };
+        let hidden = hidden_file.exists();
+        let pet = if hidden { "펫 켜기" } else { "펫 끄기" };
+        let items = ["게임하기", "파트너 바꾸기", pet];
+        let choice = {
+            let _screen = FullScreen::enter()?;
+            menu::choose(&partner, &growth::summary(&partner)?, &items, selected)?
+        };
+        match choice {
+            None => return Ok(0),
+            Some(0) => games::run()?,
+            Some(1) => {
+                select()?;
+            }
+            Some(_) => partner::set_hidden(&hidden_file, !hidden)?,
+        }
+        selected = choice.unwrap_or(0);
+    }
+}
+
+fn run_shell() -> Result<u8> {
     if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
         return Err(NOT_A_TERMINAL.into());
     }

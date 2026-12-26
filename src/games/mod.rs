@@ -6,14 +6,13 @@ mod typing;
 use std::io::{self, IsTerminal};
 use std::time::{Duration, Instant};
 
-use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
-use crossterm::terminal;
+use crossterm::event::KeyCode;
 
 use crate::growth::{self, Earned};
+use crate::menu::{self, ask, draw_partner, next_key, window_size};
 use crate::partner::{self, Partner};
 use crate::random::Random;
 use crate::screen::{FullScreen, show_frame, text};
-use crate::sprite::{Colours, cells, paint, push};
 use crate::{NOT_A_TERMINAL, Result};
 
 const FRAME: Duration = Duration::from_millis(20);
@@ -50,7 +49,9 @@ pub fn run() -> Result<()> {
     let partner = partner::load(&partner::path()?).ok_or(crate::NO_PARTNER)?;
     let _screen = FullScreen::enter()?;
     let mut selected = 0;
-    while let Some(choice) = menu(&partner, selected)? {
+    let names = MENU.map(|(name, _)| name);
+    while let Some(choice) = menu::choose(&partner, "무엇을 하고 놀까요?", &names, selected)?
+    {
         selected = choice;
         loop {
             let mut game = MENU[choice].1();
@@ -62,42 +63,6 @@ pub fn run() -> Result<()> {
         }
     }
     Ok(())
-}
-
-fn menu(partner: &Partner, mut selected: usize) -> Result<Option<usize>> {
-    loop {
-        let key = ask(|size, out| {
-            let top = draw_partner(partner, size, out);
-            text(out, (top, 2), "무엇을 하고 놀까요?", size.1 - 2);
-            for (i, (name, _)) in MENU.iter().enumerate() {
-                if i == selected {
-                    push(out, format_args!("\x1b[7m"));
-                }
-                text(
-                    out,
-                    (top + 2 + i as u16, 2),
-                    &format!(" {}. {name} ", i + 1),
-                    size.1,
-                );
-                push(out, format_args!("\x1b[m"));
-            }
-            let help = "↑↓ 고르기  Enter 시작  Esc 나가기";
-            text(out, (top + 3 + MENU.len() as u16, 2), help, size.1 - 2);
-        })?;
-        match key {
-            KeyCode::Up => selected = selected.saturating_sub(1),
-            KeyCode::Down => selected = (selected + 1).min(MENU.len() - 1),
-            KeyCode::Enter => return Ok(Some(selected)),
-            KeyCode::Char(c) => {
-                let number = c.to_digit(10).unwrap_or(0) as usize;
-                if (1..=MENU.len()).contains(&number) {
-                    return Ok(Some(number - 1));
-                }
-            }
-            KeyCode::Esc => return Ok(None),
-            _ => {}
-        }
-    }
 }
 
 /// Runs a game until it ends or the user gives up; both keep the score.
@@ -149,58 +114,6 @@ fn play_again(partner: &Partner, summary: &str, earned: &Earned) -> Result<bool>
             _ => {}
         }
     }
-}
-
-/// Draws the partner if there is room and returns the first free row.
-fn draw_partner(partner: &Partner, (rows, cols): (u16, u16), out: &mut Vec<u8>) -> u16 {
-    let (height, width) = cells(&partner.sprite);
-    if rows < height + 10 || cols < width + 4 {
-        return 0;
-    }
-    paint(&partner.sprite, (1, 2), Colours::detect(), out);
-    push(out, format_args!("\x1b[m"));
-    height + 2
-}
-
-/// Draws a still screen and waits for a key, redrawing when resized.
-fn ask(draw: impl Fn((u16, u16), &mut Vec<u8>)) -> Result<KeyCode> {
-    let mut drawn = None;
-    loop {
-        let size = window_size()?;
-        if drawn != Some(size) {
-            let mut frame = vec![];
-            draw(size, &mut frame);
-            show_frame(&frame)?;
-            drawn = Some(size);
-        }
-        if let Some(key) = next_key(Duration::from_millis(100))? {
-            return Ok(key);
-        }
-    }
-}
-
-/// The next key pressed within a time. Ctrl-C counts as Esc.
-fn next_key(wait: Duration) -> Result<Option<KeyCode>> {
-    if !event::poll(wait)? {
-        return Ok(None);
-    }
-    Ok(match event::read()? {
-        Event::Key(key) if key.kind != KeyEventKind::Release => {
-            let control = key.modifiers.contains(KeyModifiers::CONTROL);
-            match key.code {
-                KeyCode::Char('c') if control => Some(KeyCode::Esc),
-                _ if control => None,
-                code => Some(code),
-            }
-        }
-        _ => None,
-    })
-}
-
-/// Rows and columns.
-fn window_size() -> Result<(u16, u16)> {
-    let (cols, rows) = terminal::size()?;
-    Ok((rows, cols.max(4)))
 }
 
 #[cfg(test)]

@@ -201,11 +201,22 @@ fn background_job_does_not_block_exit() {
 }
 
 #[test]
-fn refuses_to_run_inside_itself() {
+fn running_it_inside_itself_opens_the_menu() {
     let home = Home::with_partner();
-    let mut s = Session::start(&home, &[], &[("TERMIMON", "1")]);
-    s.wait_for("message", |t| t.contains("이미 실행 중"));
-    assert_eq!(s.exit_code(), 1);
+    let mut s = Session::start(&home, &[], &[]);
+    s.wait_for("pet", |t| t.contains('$') && has_pet(t));
+    s.type_line(&format!("'{BIN}'"));
+    s.wait_for("menu", |t| t.contains("Lv.1") && t.contains("3. 펫 끄기"));
+    write!(s.keyboard, "3").unwrap();
+    s.wait_for("changed menu", |t| t.contains("3. 펫 켜기"));
+    write!(s.keyboard, "1").unwrap();
+    s.wait_for("games", |t| t.contains("1. 뱀"));
+    write!(s.keyboard, "\x1b").unwrap();
+    s.wait_for("menu again", |t| t.contains("1. 게임하기"));
+    write!(s.keyboard, "\x1b").unwrap();
+    s.wait_for("shell without pet", |t| t.contains('$') && !has_pet(t));
+    s.type_line("exit 4");
+    assert_eq!(s.exit_code(), 4);
 }
 
 #[test]

@@ -13,6 +13,10 @@ termimon
 
 처음 실행하면 파트너를 고르는 화면이 나옵니다. 끝낼 때는 셸에서 `exit`를 입력합니다.
 
+### 메뉴
+
+termimon 안에서 `termimon`을 한 번 더 입력하면 메뉴가 열립니다. 레벨을 보고, 게임을 하고, 파트너를 바꾸고, 펫을 켜고 끌 수 있습니다.
+
 ### 파트너 바꾸기
 
 ```sh
@@ -96,6 +100,7 @@ termimon은 셸을 가상 터미널(PTY) 안에서 실행하고, 출력을 그�
 | `src/commits.rs` | 로컬 저장소에서 내 커밋 찾기 |
 | `src/github.rs` | GitHub에서 해결한 이슈와 병합된 PR 찾기 |
 | `src/growth.rs` | 경험치, 레벨, 하루 한도 |
+| `src/menu.rs` | 메뉴 화면 |
 | `src/games/` | 뱀, 타자 게임 |
 | `src/screen.rs` | 전체 화면을 쓰는 기능들의 공통 부분 |
 | `src/random.rs` | 난수 |

@@ -78,6 +78,11 @@ impl Growth {
         self.exp.get(monster).copied().unwrap_or(0)
     }
 
+    fn describe(&self, partner: &Partner) -> String {
+        let today = self.earned_on(&day_of(now()));
+        describe(&partner.name, self.exp(&partner.key()), today)
+    }
+
     fn earned_on(&self, day: &str) -> u64 {
         self.days.get(day).copied().unwrap_or(0)
     }
@@ -185,9 +190,12 @@ pub fn status() -> Result<String> {
             Err(e) => format!("확인하지 못했어요: {e}"),
         },
     };
-    let today = growth.earned_on(&day_of(now()));
-    let summary = describe(&partner.name, growth.exp(&partner.key()), today);
-    Ok(format!("{summary}\nGitHub  {github}"))
+    Ok(format!("{}\nGitHub  {github}", growth.describe(&partner)))
+}
+
+/// Describes the partner without looking for new work.
+pub fn summary(partner: &Partner) -> Result<String> {
+    Ok(reward(partner, [])?.describe(partner))
 }
 
 /// What a single deed came to.
