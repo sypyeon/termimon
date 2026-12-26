@@ -79,7 +79,17 @@ termimon -pet on
 termimon -desktop
 ```
 
-파트너가 화면 아래쪽을 걸어 다닙니다. 끌어서 옮길 수 있고, 오른쪽 클릭하거나 터미널에서 Ctrl+C를 누르면 끝납니다. `-select`와 `-pet on|off`도 바로 반영됩니다.
+파트너가 화면 아래쪽을 걸어 다닙니다. `&`를 붙이면(`termimon -desktop &`) 그 터미널을 계속 쓸 수 있습니다.
+
+| 조작 | 하는 일 |
+| --- | --- |
+| 끌기 | 펫 옮기기 |
+| 왼쪽 클릭 | 레벨과 경험치 보기 |
+| 오른쪽 클릭 | 메뉴: 파트너 바꾸기, 게임하기, 끝내기 |
+
+- 커밋, 이슈, PR로 경험치를 얻으면 말풍선으로 알려 줍니다.
+- 포켓몬은 움직이는 그림을 내려받아 씁니다. 디지몬은 정지 그림입니다.
+- `termimon -select`와 `termimon -pet on|off`도 바로 반영됩니다.
 
 ### 동작
 
@@ -108,7 +118,7 @@ termimon은 셸을 가상 터미널(PTY) 안에서 실행하고, 출력을 그�
 | `src/overlay.rs` | 펫을 그리고, 지울 때 가려진 글자를 복원 |
 | `src/scanner.rs` | 출력이 글자나 제어 코드 중간에서 끊겼는지 판단 |
 | `src/pet.rs` | 펫의 움직임 |
-| `src/desktop/` | 데스크톱 펫의 창과 움직임 |
+| `src/desktop/` | 데스크톱 펫의 창, 움직임, 말풍선과 메뉴 |
 | `src/sprite.rs` | 그림을 줄이고 터미널 문자로 표시 |
 | `src/monsters.rs` | 몬스터 목록과 그림 내려받기 |
 | `src/gallery.rs` | `-select` 선택 화면 |
@@ -137,5 +147,6 @@ Linux, macOS, Windows 10 이상(Windows Terminal)이 목표입니다. Windows에
 
 - 포켓몬: [PokeAPI](https://pokeapi.co)
 - 디지몬: [Digi-API](https://digi-api.com)
+- 말풍선 글꼴: [갈무리](https://quiple.dev/galmuri) ([SIL Open Font License](assets/Galmuri-OFL.md))
 
 비공식 팬 프로젝트입니다. 포켓몬과 디지몬의 이름과 그림에 대한 권리는 각 권리자에게 있으며, 이 저장소에는 그림을 넣지 않고 실행할 때 내려받습니다.

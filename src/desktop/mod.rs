@@ -1,10 +1,16 @@
 //! The partner walking around the desktop instead of a terminal.
 
 #[cfg(target_os = "linux")]
+mod animation;
+#[cfg(target_os = "linux")]
+mod panel;
+#[cfg(target_os = "linux")]
 mod walker;
 #[cfg(target_os = "linux")]
 mod x11;
 
+#[cfg(target_os = "linux")]
+pub use animation::Animation;
 #[cfg(target_os = "linux")]
 pub use x11::run;
 

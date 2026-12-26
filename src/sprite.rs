@@ -22,14 +22,24 @@ pub fn decode(bytes: &[u8]) -> Result<RgbaImage> {
     if img.pixels().all(|p| p[3] == 255) {
         remove_background(&mut img);
     }
+    let bounds = bounds(&img).ok_or("empty picture")?;
+    Ok(crop(&img, bounds))
+}
+
+/// The leftmost, top, rightmost and bottom visible pixels.
+type Bounds = (u32, u32, u32, u32);
+
+pub fn bounds(img: &RgbaImage) -> Option<Bounds> {
     let solid = img.enumerate_pixels().filter(|(_, _, p)| p[3] > 127);
-    let bounds = solid.fold(None, |b, (x, y, _)| {
+    solid.fold(None, |b, (x, y, _)| {
         let (l, t, r, b) = b.unwrap_or((x, y, x, y));
         Some((l.min(x), t.min(y), r.max(x), b.max(y)))
-    });
-    let (left, top, right, bottom) = bounds.ok_or("empty picture")?;
+    })
+}
+
+pub fn crop(img: &RgbaImage, (left, top, right, bottom): Bounds) -> RgbaImage {
     let (width, height) = (right - left + 1, bottom - top + 1);
-    Ok(image::imageops::crop_imm(&img, left, top, width, height).to_image())
+    image::imageops::crop_imm(img, left, top, width, height).to_image()
 }
 
 /// Decodes an image and shrinks it to `max_side`.

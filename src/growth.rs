@@ -190,6 +190,31 @@ pub fn status() -> Result<String> {
     Ok(format!("{summary}\nGitHub  {github}"))
 }
 
+/// The partner's level and progress in a few short lines.
+#[cfg(target_os = "linux")]
+pub fn brief(partner: &Partner) -> Result<Vec<String>> {
+    let growth = reward(partner, [])?;
+    let exp = growth.exp(&partner.key());
+    let today = growth.earned_on(&day_of(now()));
+    Ok(brief_lines(&partner.name, exp, today))
+}
+
+#[cfg(target_os = "linux")]
+fn brief_lines(name: &str, exp: u64, today: u64) -> Vec<String> {
+    let level = level(exp);
+    let progress = if level == MAX_LEVEL {
+        "최고 레벨!".to_owned()
+    } else {
+        let start = exp_for(level);
+        format!("경험치 {}/{}", exp - start, exp_for(level + 1) - start)
+    };
+    vec![
+        format!("{name} Lv.{level}"),
+        progress,
+        format!("오늘 {today}/{DAILY_LIMIT}"),
+    ]
+}
+
 /// What a single deed came to.
 pub struct Earned {
     exp: u64,
@@ -323,6 +348,14 @@ fn now() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn brief_shows_progress_until_the_last_level() {
+        let lines = brief_lines("피카츄", 100, 30);
+        assert_eq!(lines, ["피카츄 Lv.4", "경험치 10/70", "오늘 30/300"]);
+        assert_eq!(brief_lines("뮤", 1_000_000, 0)[1], "최고 레벨!");
+    }
 
     /// 15 minutes past an hour, so nearby seconds share a day in any time zone.
     const T: u64 = 1_700_000_100;

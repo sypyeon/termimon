@@ -7,6 +7,8 @@ use std::time::{Duration, SystemTime};
 use image::RgbaImage;
 use serde::{Deserialize, Serialize};
 
+#[cfg(target_os = "linux")]
+use crate::desktop::Animation;
 use crate::sprite::{self, Sprite};
 use crate::{Result, http};
 
@@ -111,6 +113,17 @@ impl Store {
     /// The original picture in full size, if it was downloaded before.
     pub fn saved_original(&self, kind: Kind, id: u32) -> Option<RgbaImage> {
         sprite::decode(&fs::read(self.picture_file(kind, id)).ok()?).ok()
+    }
+
+    /// The moving picture, if there is one for this monster.
+    #[cfg(target_os = "linux")]
+    pub fn animation(&self, kind: Kind, id: u32) -> Result<Animation> {
+        if kind != Kind::Pokemon {
+            return Err("no animations of Digimon".into());
+        }
+        let file = self.picture_file(kind, id).with_extension("gif");
+        let url = format!("{POKEMON_PICTURES}/versions/generation-v/black-white/animated/{id}.gif");
+        self.cached(&file, &url, None, Animation::decode)
     }
 
     fn picture_file(&self, kind: Kind, id: u32) -> PathBuf {

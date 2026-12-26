@@ -28,6 +28,8 @@ pub struct Walker {
     remaining: u32,
     falling_speed: i32,
     held: bool,
+    /// Stands still, unless it is falling.
+    paused: bool,
     random: Random,
 }
 
@@ -43,6 +45,7 @@ impl Walker {
             remaining: 90,
             falling_speed: 0,
             held: false,
+            paused: false,
             random,
         }
     }
@@ -59,6 +62,9 @@ impl Walker {
             return;
         }
         self.falling_speed = 0;
+        if self.paused {
+            return;
+        }
         if self.remaining == 0 {
             self.walking = !self.walking;
             self.remaining = 60 + self.random.below(240) as u32;
@@ -81,6 +87,10 @@ impl Walker {
 
     pub fn grab(&mut self) {
         self.held = true;
+    }
+
+    pub fn pause(&mut self, paused: bool) {
+        self.paused = paused;
     }
 
     pub fn drag_to(&mut self, at: (i32, i32)) {
@@ -186,6 +196,19 @@ mod tests {
         assert!(heights.is_sorted());
         w.tick();
         assert_eq!(w.at().1, 680);
+    }
+
+    #[test]
+    fn stands_still_while_paused() {
+        let mut w = walker(1);
+        w.pause(true);
+        for _ in 0..500 {
+            w.tick();
+        }
+        assert_eq!(w.at(), (900, 680));
+        w.pause(false);
+        w.tick();
+        assert_ne!(w.at(), (900, 680));
     }
 
     #[test]
