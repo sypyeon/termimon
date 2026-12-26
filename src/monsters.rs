@@ -5,10 +5,9 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use serde::{Deserialize, Serialize};
-use ureq::tls::{RootCerts, TlsConfig};
 
-use crate::Result;
 use crate::sprite::{self, Sprite};
+use crate::{Result, http};
 
 /// PokeAPI's own data repository: one file with every name, instead of a
 /// thousand API calls.
@@ -29,7 +28,7 @@ pub enum Kind {
 }
 
 impl Kind {
-    fn folder(self) -> &'static str {
+    pub fn folder(self) -> &'static str {
         match self {
             Kind::Pokemon => "pokemon",
             Kind::Digimon => "digimon",
@@ -74,17 +73,8 @@ pub struct Store {
 impl Store {
     pub fn new() -> Result<Self> {
         let folder = dirs::cache_dir().ok_or("홈 폴더를 찾을 수 없어요")?;
-        // The system's certificates, so company networks work too.
-        let tls = TlsConfig::builder()
-            .root_certs(RootCerts::PlatformVerifier)
-            .build();
-        let agent = ureq::Agent::config_builder()
-            .timeout_global(Some(Duration::from_secs(20)))
-            .tls_config(tls)
-            .build()
-            .into();
         Ok(Store {
-            agent,
+            agent: http::agent(),
             folder: folder.join("termimon"),
         })
     }

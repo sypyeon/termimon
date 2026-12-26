@@ -1,4 +1,8 @@
+mod commits;
 mod gallery;
+mod github;
+mod growth;
+mod http;
 mod monsters;
 mod overlay;
 mod partner;
@@ -25,6 +29,8 @@ use sprite::Colours;
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
 const TICK: Duration = Duration::from_millis(250);
+/// How many ticks a message stays.
+const MESSAGE_TICKS: u32 = 16;
 /// How long to keep collecting output once the shell has exited.
 const DRAIN: Duration = Duration::from_millis(50);
 /// Set for the shell inside, so termimon can tell it is already running.
@@ -35,6 +41,8 @@ const NOT_A_TERMINAL: &str = "터미널에서 실행해 주세요";
 enum Event {
     Output(Vec<u8>),
     Exited(u8),
+    /// Something for the pet to say.
+    Announce(String),
 }
 
 fn main() -> ExitCode {
@@ -71,7 +79,11 @@ fn run() -> Result<u8> {
             );
             Ok(0)
         }
-        _ => Err("사용법: termimon [-select | -pet on|off]".into()),
+        ["-status" | "--status"] => {
+            println!("{}", growth::status()?);
+            Ok(0)
+        }
+        _ => Err("사용법: termimon [-select | -status | -pet on|off]".into()),
     }
 }
 
@@ -117,8 +129,12 @@ fn run_shell() -> Result<u8> {
     // Bounded, so a flood of output slows the program down, not fills memory.
     let (events, inbox) = sync_channel(64);
     let output = events.clone();
+    let announcements = events.clone();
     thread::spawn(move || forward_output(reader, output));
     thread::spawn(move || forward_keys(keyboard));
+    // Failing to count commits is no reason to disturb the shell; the same
+    // problem is reported by `termimon -status`.
+    thread::spawn(move || growth::watch(|m| announcements.send(Event::Announce(m)).is_ok()));
     thread::spawn(move || {
         let code = child
             .wait()
@@ -146,6 +162,7 @@ fn play(
     let mut partner = PartnerWatch::new(partner_file);
     let mut next_tick = Instant::now();
     let mut hidden = hidden_file.exists();
+    let mut message: Option<(String, u32)> = None;
     let mut exit_code = None;
 
     loop {
@@ -161,6 +178,7 @@ fn play(
                     match event {
                         Event::Output(bytes) => overlay.feed(&bytes, &mut out),
                         Event::Exited(code) => exit_code = Some(code),
+                        Event::Announce(text) => message = Some((text, MESSAGE_TICKS)),
                     }
                 }
             }
@@ -179,6 +197,7 @@ fn play(
             }
             hidden = hidden_file.exists();
             pet.tick(size.1);
+            message = message.and_then(|(text, left)| Some((text, left.checked_sub(1)?)));
             let (cols, rows) = terminal::size()?;
             if (rows, cols) != size {
                 size = (rows, cols);
@@ -187,7 +206,10 @@ fn play(
             }
         }
         match pet.position(size.1) {
-            Some(at) if exit_code.is_none() && !hidden => overlay.draw(&pet.sprite(), at, &mut out),
+            Some(at) if exit_code.is_none() && !hidden => {
+                let label = message.as_ref().map(|(text, _)| text.as_str());
+                overlay.draw(&pet.sprite(), at, label, &mut out);
+            }
             _ => overlay.erase(&mut out),
         }
         show(&out)?;

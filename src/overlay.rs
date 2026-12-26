@@ -2,6 +2,7 @@
 
 use std::num::NonZeroU16;
 
+use unicode_width::UnicodeWidthStr;
 use vt100::{Cell, Color};
 
 use crate::scanner::Scanner;
@@ -15,7 +16,7 @@ pub struct Overlay {
     shadow: vt100::Parser,
     scanner: Scanner,
     /// Only ever set while the scanner is at a boundary.
-    drawn: Option<(Sprite, (u16, u16))>,
+    drawn: Option<Scene>,
     repaint: bool,
     colours: Colours,
 }
@@ -40,9 +41,15 @@ impl Overlay {
         self.shadow.process(bytes);
     }
 
-    /// Shows the sprite at a (row, column) cell, or hides it when it would be
-    /// in the way.
-    pub fn draw(&mut self, sprite: &Sprite, at: (u16, u16), out: &mut Vec<u8>) {
+    /// Shows the sprite at a (row, column) cell with an optional label below,
+    /// or hides whatever would be in the way.
+    pub fn draw(
+        &mut self,
+        sprite: &Sprite,
+        at: (u16, u16),
+        label: Option<&str>,
+        out: &mut Vec<u8>,
+    ) {
         // Full-screen programs own the whole screen, so leave them alone.
         if !self.scanner.at_boundary() || self.shadow.screen().alternate_screen() {
             return;
@@ -52,30 +59,34 @@ impl Overlay {
             out.extend_from_slice(self.shadow.screen().contents_formatted().as_bytes());
             self.repaint = false;
         }
-        if self
-            .drawn
-            .as_ref()
-            .is_some_and(|(s, a)| s == sprite && *a == at)
-        {
+        let cols = self.shadow.screen().size().1.get();
+        let scene = [label, None]
+            .into_iter()
+            .map(|label| Scene::new(sprite, at, label, cols))
+            .find(|scene| !self.blocked(scene.area()));
+        if scene == self.drawn {
             return;
         }
         self.erase(out);
-        if self.blocked(sprite, at) {
-            return;
+        if let Some(scene) = &scene {
+            paint(&scene.sprite, scene.at, self.colours, out);
+            if let Some((text, (row, col))) = &scene.label {
+                move_to(*row, *col, out);
+                push(out, format_args!("\x1b[0;1;7m{text}"));
+            }
+            self.restore_state(out);
         }
-        paint(sprite, at, self.colours, out);
-        self.restore_state(out);
-        self.drawn = Some((sprite.clone(), at));
+        self.drawn = scene;
     }
 
     /// Puts back whatever the sprite was covering.
     pub fn erase(&mut self, out: &mut Vec<u8>) {
-        let Some((sprite, (row, col))) = self.drawn.take() else {
+        let Some(scene) = self.drawn.take() else {
             return;
         };
-        let (height, width) = cells(&sprite);
-        for r in row..row + height {
-            self.paint_text(r, col, col + width, out);
+        let area = scene.area();
+        for row in area.top..area.bottom {
+            self.paint_text(row, area.left, area.right, out);
         }
         self.restore_state(out);
     }
@@ -86,14 +97,13 @@ impl Overlay {
         self.repaint = true;
     }
 
-    /// Whether the sprite does not fit or would cover where the user types.
-    fn blocked(&self, sprite: &Sprite, (row, col): (u16, u16)) -> bool {
+    /// Whether an area does not fit or would cover where the user types.
+    fn blocked(&self, area: Area) -> bool {
         let (rows, cols) = self.shadow.screen().size();
-        let (height, width) = cells(sprite);
         let (cursor_row, cursor_col) = self.shadow.screen().cursor_position();
-        row + height > rows.get()
-            || col + width > cols.get()
-            || ((row..row + height).contains(&cursor_row) && cursor_col + 1 >= col)
+        area.bottom > rows.get()
+            || area.right > cols.get()
+            || ((area.top..area.bottom).contains(&cursor_row) && cursor_col + 1 >= area.left)
     }
 
     /// Repaints one row's original cells in the range `from..to`.
@@ -131,6 +141,59 @@ impl Overlay {
         out.extend_from_slice(b"\x1b[m");
         out.extend_from_slice(screen.cursor_state_formatted().as_bytes());
         out.extend_from_slice(screen.attributes_formatted().as_bytes());
+    }
+}
+
+/// Something shown on top of the shell.
+#[derive(PartialEq)]
+struct Scene {
+    sprite: Sprite,
+    at: (u16, u16),
+    /// Text and its position.
+    label: Option<(String, (u16, u16))>,
+}
+
+/// Cells from `top` and `left` up to, but not including, `bottom` and `right`.
+#[derive(Clone, Copy)]
+struct Area {
+    top: u16,
+    bottom: u16,
+    left: u16,
+    right: u16,
+}
+
+impl Scene {
+    /// Centres the label under the sprite, nudged to stay on the screen.
+    fn new(sprite: &Sprite, at: (u16, u16), label: Option<&str>, cols: u16) -> Self {
+        let (height, width) = cells(sprite);
+        let label = label.map(|text| {
+            let text = format!(" {text} ");
+            let length = text.width() as u16;
+            let centred = (at.1 + width / 2).saturating_sub(length / 2);
+            let col = centred.min(cols.saturating_sub(length));
+            (text, (at.0 + height, col))
+        });
+        Scene {
+            sprite: sprite.clone(),
+            at,
+            label,
+        }
+    }
+
+    fn area(&self) -> Area {
+        let (height, width) = cells(&self.sprite);
+        let mut area = Area {
+            top: self.at.0,
+            bottom: self.at.0 + height,
+            left: self.at.1,
+            right: self.at.1 + width,
+        };
+        if let Some((text, (row, col))) = &self.label {
+            area.bottom = row + 1;
+            area.left = area.left.min(*col);
+            area.right = area.right.max(col + text.width() as u16);
+        }
+        area
     }
 }
 
@@ -205,9 +268,14 @@ mod tests {
         }
         fn draw_at(&mut self, at: (u16, u16)) -> Vec<u8> {
             let mut out = vec![];
-            self.overlay.draw(&sprite(), at, &mut out);
+            self.overlay.draw(&sprite(), at, None, &mut out);
             self.real.process(&out);
             out
+        }
+        fn draw_label(&mut self, at: (u16, u16), label: &str) {
+            let mut out = vec![];
+            self.overlay.draw(&sprite(), at, Some(label), &mut out);
+            self.real.process(&out);
         }
         fn draw(&mut self) -> Vec<u8> {
             self.draw_at(AT)
@@ -328,6 +396,32 @@ mod tests {
         r.draw();
         assert!(!r.visible());
         r.assert_untouched();
+    }
+
+    #[test]
+    fn label_appears_below_and_leaves_without_a_trace() {
+        for (col, label) in [(30, "+20 EXP"), (33, "레벨 업! Lv.4"), (0, "레벨 업! Lv.4")] {
+            let mut r = Rig::new();
+            for _ in 0..7 {
+                r.feed("가나다라마바사아자차카타파하가나다라마바\r\n".as_bytes());
+            }
+            r.draw_label((0, col), label);
+            let row = r.real.screen().rows(0, 40).nth(2).unwrap();
+            assert!(row.contains(label), "{row}");
+            r.draw_at((0, col));
+            assert!(!r.real.screen().contents().contains(label));
+            r.erase();
+            r.assert_untouched();
+        }
+    }
+
+    #[test]
+    fn label_also_makes_way_for_the_cursor() {
+        let mut r = Rig::new();
+        r.feed(b"\x1b[3;38H");
+        r.draw_label((0, 30), "+20 EXP");
+        assert!(r.visible());
+        assert!(!r.real.screen().contents().contains("EXP"));
     }
 
     #[test]

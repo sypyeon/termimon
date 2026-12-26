@@ -93,6 +93,7 @@ impl Session {
             cmd.env_remove(v);
         }
         cmd.env_remove("TERMIMON");
+        cmd.env_remove("TERMIMON_GITHUB_TOKEN");
         cmd.env("SHELL", "/bin/sh");
         cmd.env("PS1", "$ ");
         for (k, v) in env {
@@ -327,4 +328,67 @@ fn pet_option_needs_on_or_off() {
         assert_eq!(out.status.code(), Some(1));
         assert!(String::from_utf8_lossy(&out.stderr).contains("-pet on|off"));
     }
+}
+
+impl Home {
+    fn git(&self, args: &[&str]) {
+        let out = std::process::Command::new("git")
+            .arg("-C")
+            .arg(self.0.join("project"))
+            .args(args)
+            .env("HOME", &self.0)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    fn with_repo() -> Self {
+        let home = Home::with_partner();
+        std::fs::create_dir_all(home.0.join("project")).unwrap();
+        home.git(&["init", "-q"]);
+        home.git(&["config", "--global", "user.email", "me@example.com"]);
+        home.git(&["config", "--global", "user.name", "me"]);
+        home.commit();
+        home
+    }
+
+    fn commit(&self) {
+        self.git(&["commit", "-q", "--allow-empty", "-m", "x"]);
+    }
+}
+
+#[test]
+fn status_counts_commits_once() {
+    let home = Home::with_repo();
+    for _ in 0..2 {
+        let mut s = Session::start(&home, &["-status"], &[]);
+        s.wait_for("status", |t| {
+            t.contains("Lv.2") && t.contains("10/300") && t.contains("연결 안 됨")
+        });
+        assert_eq!(s.exit_code(), 0);
+    }
+}
+
+#[test]
+fn committing_while_running_rewards_the_pet() {
+    let home = Home::with_repo();
+    let mut s = Session::start(&home, &[], &[]);
+    s.wait_for("reward for the earlier commit", |t| t.contains("Lv.2"));
+    s.wait_for("message to leave", |t| !t.contains("Lv.2") && has_pet(t));
+    // Commits are told apart by their time in seconds.
+    std::thread::sleep(Duration::from_millis(1100));
+    home.commit();
+    s.wait_for("reward", |t| t.contains("+10 EXP"));
+}
+
+#[test]
+fn status_needs_a_partner() {
+    let home = Home::new();
+    let mut s = Session::start(&home, &["-status"], &[]);
+    s.wait_for("hint", |t| t.contains("termimon -select"));
+    assert_eq!(s.exit_code(), 1);
 }

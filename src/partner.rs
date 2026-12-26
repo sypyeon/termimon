@@ -37,9 +37,16 @@ pub fn set_hidden(file: &Path, hidden: bool) -> Result<()> {
     }
 }
 
-fn folder() -> Result<PathBuf> {
+pub fn folder() -> Result<PathBuf> {
     let data = dirs::data_dir().ok_or("홈 폴더를 찾을 수 없어요")?;
     Ok(data.join("termimon"))
+}
+
+impl Partner {
+    /// Tells monsters apart across Pokémon and Digimon.
+    pub fn key(&self) -> String {
+        format!("{}-{}", self.kind.folder(), self.id)
+    }
 }
 
 /// `None` when nothing has been chosen yet or the file is unusable.

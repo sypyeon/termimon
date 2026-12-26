@@ -21,6 +21,36 @@ termimon -select
 
 방향키로 고르고 Enter로 선택합니다. 글자를 입력하면 이름이나 번호로 검색하고, Tab으로 포켓몬과 디지몬을 오갑니다. 디지몬 이름은 영어입니다. termimon이 켜져 있으면 펫이 바로 바뀝니다.
 
+### 경험치 쌓기
+
+| 활동 | 경험치 |
+| --- | --- |
+| 커밋 | 10 |
+| 나에게 배정된 이슈 해결 | 100 |
+| 내 PR 병합 | 50 |
+| 변경 요청 없이 병합된 PR | 50 추가 |
+
+하루에 300까지 쌓을 수 있고, 넘친 만큼은 사라집니다. 레벨과 오늘 쌓은 양은 이렇게 봅니다.
+
+```sh
+termimon -status
+```
+
+- 경험치는 그때의 파트너에게 쌓이며, 몬스터마다 따로 저장됩니다.
+- 처음 실행하기 7일 전 활동부터 셉니다.
+
+**커밋**은 설정 없이 바로 셉니다. 홈 폴더 안의 git 저장소를 찾아, 각 저장소의 `user.email`로 작성한 커밋을 셉니다. 푸시하지 않아도 되고, 병합 커밋은 빼며, amend나 rebase를 해도 두 번 세지 않습니다. 숨김 폴더와 `node_modules` 같은 폴더는 건너뜁니다. 커밋 정보는 외부로 보내지 않습니다.
+
+**이슈와 PR**은 GitHub 토큰이 있을 때만 셉니다.
+
+1. [Fine-grained token](https://github.com/settings/personal-access-tokens/new)을 만듭니다. 권한은 Issues와 Pull requests의 **Read-only**만 주면 됩니다.
+2. 셸 설정 파일에 넣고 터미널을 새로 엽니다.
+   ```sh
+   export TERMIMON_GITHUB_TOKEN="github_pat_..."
+   ```
+
+토큰은 GitHub에만 보내고 저장하지 않습니다. 회사 저장소에 쓰려면 먼저 사내 정책을 확인하세요.
+
 ### 펫 켜고 끄기
 
 ```sh
@@ -35,7 +65,7 @@ termimon -pet on
 - vim, less 같은 전체 화면 프로그램을 쓰는 동안에는 숨습니다.
 - 커서가 펫 자리까지 오면 비켜 줍니다.
 - 창이 좁으면(약 40칸 미만) 나타나지 않습니다.
-- 고를 때만 인터넷을 씁니다. 받은 목록과 그림은 사용자 캐시 폴더에 저장됩니다.
+- 몬스터를 고를 때와 GitHub를 연결했을 때만 인터넷을 씁니다. 받은 목록과 그림은 사용자 캐시 폴더에 저장됩니다.
 
 ## 구조
 
@@ -50,6 +80,9 @@ termimon은 셸을 가상 터미널(PTY) 안에서 실행하고, 출력을 그�
 | `src/sprite.rs` | 그림을 줄이고 터미널 문자로 표시 |
 | `src/monsters.rs` | 몬스터 목록과 그림 내려받기 |
 | `src/gallery.rs` | `-select` 선택 화면 |
+| `src/commits.rs` | 로컬 저장소에서 내 커밋 찾기 |
+| `src/github.rs` | GitHub에서 해결한 이슈와 병합된 PR 찾기 |
+| `src/growth.rs` | 경험치, 레벨, 하루 한도 |
 | `src/partner.rs` | 고른 파트너와 펫 켜짐 여부 저장 |
 
 테스트는 `cargo test`로 실행합니다.
@@ -62,7 +95,8 @@ Linux, macOS, Windows 10 이상(Windows Terminal)이 목표입니다. Windows에
 
 - [x] 포켓몬 / 디지몬 선택 (`termimon -select`)
 - [x] 펫 켜고 끄기 (`termimon -pet on|off`)
-- [ ] 게임과 커밋 기록으로 경험치, 친밀도 얻기
+- [x] 커밋, 이슈, PR로 경험치 얻기
+- [ ] 게임으로 경험치 얻기
 
 ## 데이터 출처
 
