@@ -3,12 +3,67 @@
 
 use std::io::{Read, Write};
 use std::num::NonZeroU16;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
 use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
 
 const BIN: &str = env!("CARGO_BIN_EXE_termimon");
+
+/// A throwaway home folder, so tests never touch the real one or the network.
+struct Home(PathBuf);
+
+impl Home {
+    /// As left by an earlier run: names and pictures already downloaded.
+    fn new() -> Self {
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        let home = Home(std::env::temp_dir().join(format!("termimon-{}-{n}", std::process::id())));
+        let names = "id,language,name,genus\n1,3,이상해씨,x\n25,3,피카츄,x\n25,9,Pikachu,x\n";
+        std::fs::create_dir_all(home.cache().join("pokemon")).unwrap();
+        std::fs::write(home.cache().join("pokemon.csv"), names).unwrap();
+        for id in [1, 25] {
+            image::RgbaImage::from_pixel(8, 8, image::Rgba([200, 180, 40, 255]))
+                .save(home.cache().join(format!("pokemon/{id}.png")))
+                .unwrap();
+        }
+        home
+    }
+
+    fn with_partner() -> Self {
+        let home = Home::new();
+        std::fs::create_dir_all(home.partner().parent().unwrap()).unwrap();
+        let row = "[[1,2,3],[1,2,3],[1,2,3],[1,2,3]]";
+        let partner = format!(r#"{{"kind":"Pokemon","id":1,"name":"x","sprite":[{row},{row}]}}"#);
+        std::fs::write(home.partner(), partner).unwrap();
+        home
+    }
+
+    fn cache(&self) -> PathBuf {
+        let mac = cfg!(target_os = "macos");
+        self.0
+            .join(if mac { "Library/Caches" } else { ".cache" })
+            .join("termimon")
+    }
+
+    fn partner(&self) -> PathBuf {
+        let mac = cfg!(target_os = "macos");
+        let data = if mac {
+            "Library/Application Support"
+        } else {
+            ".local/share"
+        };
+        self.0.join(data).join("termimon/partner.json")
+    }
+}
+
+impl Drop for Home {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
 
 struct Session {
     master: Box<dyn MasterPty + Send>,
@@ -28,10 +83,15 @@ fn size(rows: u16, cols: u16) -> PtySize {
 }
 
 impl Session {
-    fn start(env: &[(&str, &str)]) -> Self {
+    fn start(home: &Home, args: &[&str], env: &[(&str, &str)]) -> Self {
         let pty = native_pty_system().openpty(size(24, 80)).unwrap();
         let mut cmd = CommandBuilder::new(BIN);
+        cmd.args(args);
         cmd.cwd(env!("CARGO_MANIFEST_DIR"));
+        cmd.env("HOME", &home.0);
+        for v in ["XDG_CACHE_HOME", "XDG_DATA_HOME"] {
+            cmd.env_remove(v);
+        }
         cmd.env_remove("TERMIMON");
         cmd.env("SHELL", "/bin/sh");
         cmd.env("PS1", "$ ");
@@ -98,7 +158,8 @@ fn has_pet(screen: &str) -> bool {
 
 #[test]
 fn runs_the_shell_with_a_pet_and_returns_its_exit_code() {
-    let mut s = Session::start(&[]);
+    let home = Home::with_partner();
+    let mut s = Session::start(&home, &[], &[]);
     s.wait_for("prompt", |t| t.contains('$'));
     s.type_line("printf '%s\\n' 안녕 1 2 3 4 5 6");
     s.wait_for("output", |t| t.lines().any(|l| l.starts_with("안녕")));
@@ -110,14 +171,16 @@ fn runs_the_shell_with_a_pet_and_returns_its_exit_code() {
 
 #[test]
 fn starts_in_the_current_directory() {
-    let mut s = Session::start(&[]);
+    let home = Home::with_partner();
+    let mut s = Session::start(&home, &[], &[]);
     s.type_line("test -f Cargo.toml && echo yes-$((40+2))");
     s.wait_for("marker", |t| t.contains("yes-42"));
 }
 
 #[test]
 fn passes_window_size_changes_to_the_shell() {
-    let mut s = Session::start(&[]);
+    let home = Home::with_partner();
+    let mut s = Session::start(&home, &[], &[]);
     s.type_line("stty size");
     s.wait_for("size", |t| t.contains("24 80"));
     s.master.resize(size(30, 100)).unwrap();
@@ -130,15 +193,17 @@ fn passes_window_size_changes_to_the_shell() {
 
 #[test]
 fn background_job_does_not_block_exit() {
-    let mut s = Session::start(&[]);
+    let home = Home::with_partner();
+    let mut s = Session::start(&home, &[], &[]);
     s.type_line("sleep 30 & exit 0");
     assert_eq!(s.exit_code(), 0);
 }
 
 #[test]
 fn refuses_to_run_inside_itself() {
-    let mut s = Session::start(&[("TERMIMON", "1")]);
-    s.wait_for("message", |t| t.contains("already running"));
+    let home = Home::with_partner();
+    let mut s = Session::start(&home, &[], &[("TERMIMON", "1")]);
+    s.wait_for("message", |t| t.contains("이미 실행 중"));
     assert_eq!(s.exit_code(), 1);
 }
 
@@ -150,5 +215,76 @@ fn refuses_without_a_terminal() {
         .output()
         .unwrap();
     assert_eq!(out.status.code(), Some(1));
-    assert!(String::from_utf8_lossy(&out.stderr).contains("terminal"));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("터미널"));
+}
+
+fn saved_name(home: &Home) -> Option<String> {
+    let saved = std::fs::read_to_string(home.partner()).ok()?;
+    Some(
+        saved
+            .split(r#""name":""#)
+            .nth(1)?
+            .split('"')
+            .next()?
+            .to_owned(),
+    )
+}
+
+#[test]
+fn select_searches_and_saves_the_choice() {
+    let home = Home::new();
+    let mut s = Session::start(&home, &["-select"], &[]);
+    s.wait_for("gallery", |t| t.contains("이상해씨") && has_pet(t));
+    write!(s.keyboard, "pika").unwrap();
+    s.wait_for("search result", |t| {
+        t.contains("피카츄") && !t.contains("이상해씨") && has_pet(t)
+    });
+    s.type_line("");
+    s.wait_for("confirmation", |t| t.contains("피카츄 선택 완료"));
+    assert_eq!(s.exit_code(), 0);
+    assert_eq!(saved_name(&home).as_deref(), Some("피카츄"));
+}
+
+#[test]
+fn first_start_asks_for_a_partner_then_opens_the_shell() {
+    let home = Home::new();
+    let mut s = Session::start(&home, &[], &[]);
+    s.wait_for("gallery", |t| t.contains("이상해씨") && has_pet(t));
+    s.type_line("");
+    s.wait_for("shell with pet", |t| t.contains('$') && has_pet(t));
+    assert_eq!(saved_name(&home).as_deref(), Some("이상해씨"));
+}
+
+#[test]
+fn closing_the_first_gallery_still_opens_the_shell() {
+    let home = Home::new();
+    let mut s = Session::start(&home, &[], &[]);
+    s.wait_for("gallery", |t| t.contains("이상해씨"));
+    write!(s.keyboard, "\x1b").unwrap();
+    s.wait_for("shell with pet", |t| t.contains('$') && has_pet(t));
+    assert_eq!(saved_name(&home), None);
+}
+
+#[test]
+fn selecting_inside_the_shell_changes_the_pet() {
+    let home = Home::with_partner();
+    let mut s = Session::start(&home, &[], &[]);
+    s.wait_for("small pet", |t| t.contains('$') && has_pet(t));
+    assert!(!s.screen.screen().contents().contains("▀▀▀▀▀▀▀▀"));
+    s.type_line(&format!("'{BIN}' -select"));
+    s.wait_for("gallery", |t| t.contains("이상해씨") && has_pet(t));
+    s.type_line("");
+    s.wait_for("bigger pet", |t| {
+        t.contains("이상해씨 선택 완료") && t.contains("▀▀▀▀▀▀▀▀")
+    });
+}
+
+#[test]
+fn explains_unknown_options() {
+    let out = std::process::Command::new(BIN)
+        .arg("-what")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("사용법"));
 }

@@ -1,12 +1,11 @@
 //! Draws a sprite over a live terminal without disturbing what is underneath.
 
-use std::io::Write;
 use std::num::NonZeroU16;
 
 use vt100::{Cell, Color};
 
-use crate::pet::Sprite;
 use crate::scanner::Scanner;
+use crate::sprite::{Colours, Sprite, cells, move_to, paint, push};
 
 /// Rows remembered above the screen, so growing the window can bring them back.
 const SCROLLBACK: usize = 200;
@@ -18,15 +17,17 @@ pub struct Overlay {
     /// Only ever set while the scanner is at a boundary.
     drawn: Option<(Sprite, (u16, u16))>,
     repaint: bool,
+    colours: Colours,
 }
 
 impl Overlay {
-    pub fn new(rows: u16, cols: u16) -> Self {
+    pub fn new(rows: u16, cols: u16, colours: Colours) -> Self {
         Overlay {
             shadow: vt100::Parser::new(at_least_one(rows), at_least_one(cols), SCROLLBACK),
             scanner: Scanner::default(),
             drawn: None,
             repaint: false,
+            colours,
         }
     }
 
@@ -62,7 +63,7 @@ impl Overlay {
         if self.blocked(sprite, at) {
             return;
         }
-        paint_sprite(sprite, at, out);
+        paint(sprite, at, self.colours, out);
         self.restore_state(out);
         self.drawn = Some((sprite.clone(), at));
     }
@@ -137,31 +138,6 @@ fn at_least_one(v: u16) -> NonZeroU16 {
     NonZeroU16::new(v).unwrap_or(NonZeroU16::MIN)
 }
 
-/// Height and width in cells. A cell holds two pixels, one above the other.
-fn cells(sprite: &Sprite) -> (u16, u16) {
-    let width = sprite.first().map_or(0, Vec::len);
-    (sprite.len().div_ceil(2) as u16, width as u16)
-}
-
-fn paint_sprite(sprite: &Sprite, (row, col): (u16, u16), out: &mut Vec<u8>) {
-    for (r, pair) in sprite.chunks(2).enumerate() {
-        for (c, &top) in pair[0].iter().enumerate() {
-            let bottom = pair.get(1).and_then(|below| below[c]);
-            let (glyph, fg, bg) = match (top, bottom) {
-                (None, None) => continue,
-                (Some(t), b) => ('▀', t, b),
-                (None, Some(b)) => ('▄', b, None),
-            };
-            move_to(row + r as u16, col + c as u16, out);
-            push(out, format_args!("\x1b[0;38;5;{fg}m"));
-            if let Some(bg) = bg {
-                push(out, format_args!("\x1b[48;5;{bg}m"));
-            }
-            push(out, format_args!("{glyph}"));
-        }
-    }
-}
-
 fn style(cell: &Cell, out: &mut Vec<u8>) {
     out.extend_from_slice(b"\x1b[0");
     for (on, code) in [
@@ -187,14 +163,6 @@ fn style(cell: &Cell, out: &mut Vec<u8>) {
     out.push(b'm');
 }
 
-fn move_to(row: u16, col: u16, out: &mut Vec<u8>) {
-    push(out, format_args!("\x1b[{};{}H", row + 1, col + 1));
-}
-
-fn push(out: &mut Vec<u8>, text: std::fmt::Arguments) {
-    out.write_fmt(text).expect("writing to memory cannot fail");
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -211,7 +179,7 @@ mod tests {
     }
 
     fn sprite() -> Sprite {
-        vec![vec![Some(1); 6]; 4]
+        vec![vec![Some([1, 2, 3]); 6]; 4]
     }
 
     /// `real` sees what the user's terminal sees; `plain` sees the shell alone.
@@ -224,7 +192,7 @@ mod tests {
     impl Rig {
         fn new() -> Self {
             Rig {
-                overlay: Overlay::new(10, 40),
+                overlay: Overlay::new(10, 40, Colours::Full),
                 real: term(10, 40),
                 plain: term(10, 40),
             }

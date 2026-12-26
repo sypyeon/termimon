@@ -1,11 +1,10 @@
 //! The partner: its picture and how it wanders.
 
-/// Rows of pixels, each a 256-colour index or transparent.
-pub type Sprite = Vec<Vec<Option<u8>>>;
+use crate::sprite::{Sprite, cells};
 
-/// Placeholder partner until real monsters are loaded. It faces left.
+/// Shown until a monster is chosen. Like most monster pictures it faces left.
 /// `o` outline, `b` body, `l` light belly, `w`/`k` eye, `r` cheek.
-const STEP_A: [&str; 10] = [
+const PLACEHOLDER: [&str; 10] = [
     "   oo  oo   ",
     "  oboooobo  ",
     "  obbbbbbo  ",
@@ -17,25 +16,13 @@ const STEP_A: [&str; 10] = [
     " obbbbbbbo  ",
     "  oo  oo    ",
 ];
-const STEP_B: [&str; 10] = [
-    "            ",
-    "   oo  oo   ",
-    "  oboooobo  ",
-    " obbbbbbbbo ",
-    " okwbbkwbbo ",
-    "orbbbbbrbbbo",
-    "obllllbbbbbo",
-    "obllllbbbbbo",
-    " obbbbbbbbo ",
-    "   oo  oo   ",
-];
-const WIDTH: u16 = 12;
 /// Free columns kept between the sprite and the right edge.
 const MARGIN: u16 = 1;
 const MIN_COLS: u16 = 40;
 const MAX_ROAM: u16 = 30;
 
 pub struct Pet {
+    picture: Sprite,
     /// Distance from the rightmost spot, so resizing keeps it at the right.
     offset: u16,
     going_left: bool,
@@ -47,8 +34,9 @@ pub struct Pet {
 }
 
 impl Pet {
-    pub fn new(seed: u32) -> Self {
+    pub fn new(seed: u32, picture: Sprite) -> Self {
         Pet {
+            picture,
             offset: 0,
             going_left: true,
             remaining: 10,
@@ -58,9 +46,13 @@ impl Pet {
         }
     }
 
+    pub fn set_picture(&mut self, picture: Sprite) {
+        self.picture = picture;
+    }
+
     /// Advances one animation step inside a terminal of the given size.
     pub fn tick(&mut self, cols: u16) {
-        let roam = roam(cols);
+        let roam = self.roam(cols);
         self.offset = self.offset.min(roam);
         if self.remaining == 0 {
             self.walking = !self.walking;
@@ -89,21 +81,32 @@ impl Pet {
 
     /// Top-left cell (row, column), or `None` when the terminal is too narrow.
     pub fn position(&self, cols: u16) -> Option<(u16, u16)> {
-        (cols >= MIN_COLS).then(|| (0, cols - WIDTH - MARGIN - self.offset.min(roam(cols))))
+        let space = self.width() + MARGIN;
+        (cols >= MIN_COLS.max(2 * space))
+            .then(|| (0, cols - space - self.offset.min(self.roam(cols))))
     }
 
+    /// The picture turned the way it walks, hopping by one pixel.
     pub fn sprite(&self) -> Sprite {
-        let picture = if self.step { STEP_B } else { STEP_A };
-        picture
-            .iter()
-            .map(|row| {
-                let mut row: Vec<_> = row.chars().map(colour).collect();
-                if !self.going_left {
-                    row.reverse();
-                }
-                row
-            })
-            .collect()
+        let mut sprite = self.picture.clone();
+        if !self.going_left {
+            sprite.iter_mut().for_each(|row| row.reverse());
+        }
+        let gap = vec![None; self.width().into()];
+        let at = if self.step { sprite.len() } else { 0 };
+        sprite.insert(at, gap);
+        sprite
+    }
+
+    fn width(&self) -> u16 {
+        cells(&self.picture).1
+    }
+
+    /// How far left it may wander: never past the middle of the screen.
+    fn roam(&self, cols: u16) -> u16 {
+        (cols / 2)
+            .saturating_sub(self.width() + MARGIN)
+            .min(MAX_ROAM)
     }
 
     /// Xorshift: plenty for deciding when to take a break.
@@ -115,21 +118,20 @@ impl Pet {
     }
 }
 
-/// How far left it may wander: never past the middle of the screen.
-fn roam(cols: u16) -> u16 {
-    (cols / 2).saturating_sub(WIDTH + MARGIN).min(MAX_ROAM)
-}
-
-fn colour(c: char) -> Option<u8> {
-    match c {
-        'o' => Some(24),
-        'b' => Some(80),
-        'l' => Some(230),
-        'w' => Some(231),
-        'k' => Some(16),
-        'r' => Some(211),
+pub fn placeholder() -> Sprite {
+    let colour = |c| match c {
+        'o' => Some([0, 95, 135]),
+        'b' => Some([95, 215, 215]),
+        'l' => Some([255, 255, 215]),
+        'w' => Some([255, 255, 255]),
+        'k' => Some([0, 0, 0]),
+        'r' => Some([255, 135, 175]),
         _ => None,
-    }
+    };
+    PLACEHOLDER
+        .iter()
+        .map(|row| row.chars().map(colour).collect())
+        .collect()
 }
 
 #[cfg(test)]
@@ -140,7 +142,7 @@ mod tests {
     #[test]
     fn wanders_inside_the_right_part_of_the_screen() {
         for cols in [40u16, 80, 200] {
-            let mut pet = Pet::new(1);
+            let mut pet = Pet::new(1, placeholder());
             let mut seen = HashSet::new();
             for _ in 0..2000 {
                 pet.tick(cols);
@@ -157,7 +159,7 @@ mod tests {
 
     #[test]
     fn moves_at_most_one_cell_per_tick() {
-        let mut pet = Pet::new(7);
+        let mut pet = Pet::new(7, placeholder());
         let mut last = pet.position(80).unwrap().1;
         for _ in 0..500 {
             pet.tick(80);
@@ -169,7 +171,7 @@ mod tests {
 
     #[test]
     fn hides_when_too_narrow_and_survives_shrinking() {
-        let mut pet = Pet::new(1);
+        let mut pet = Pet::new(1, placeholder());
         for _ in 0..200 {
             pet.tick(200);
         }
@@ -182,7 +184,7 @@ mod tests {
 
     #[test]
     fn sprite_is_rectangular_and_faces_its_direction() {
-        let mut pet = Pet::new(1);
+        let mut pet = Pet::new(1, placeholder());
         let mut pictures = HashSet::new();
         for _ in 0..500 {
             pet.tick(80);
@@ -191,5 +193,18 @@ mod tests {
             pictures.insert(s);
         }
         assert!(pictures.len() >= 4, "two steps, two directions");
+    }
+
+    #[test]
+    fn a_new_picture_changes_size_but_stays_on_screen() {
+        let mut pet = Pet::new(1, placeholder());
+        for _ in 0..40 {
+            pet.tick(80);
+        }
+        pet.set_picture(vec![vec![Some([9, 9, 9]); 24]; 3]);
+        let (_, col) = pet.position(80).unwrap();
+        assert!((40..80 - 24).contains(&col));
+        assert_eq!(pet.sprite()[0].len(), 24);
+        assert_eq!(pet.position(45), None);
     }
 }

@@ -1,8 +1,13 @@
+mod gallery;
+mod monsters;
 mod overlay;
+mod partner;
 mod pet;
 mod scanner;
+mod sprite;
 
 use std::io::{self, IsTerminal, Read, Write};
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel};
 use std::thread;
@@ -11,8 +16,11 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use crossterm::terminal;
 use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 
+use monsters::Kind;
 use overlay::Overlay;
+use partner::Partner;
 use pet::Pet;
+use sprite::Colours;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
@@ -21,6 +29,8 @@ const TICK: Duration = Duration::from_millis(250);
 const DRAIN: Duration = Duration::from_millis(50);
 /// Set for the shell inside, so termimon can tell it is already running.
 const MARKER: &str = "TERMIMON";
+
+const NOT_A_TERMINAL: &str = "터미널에서 실행해 주세요";
 
 enum Event {
     Output(Vec<u8>),
@@ -38,14 +48,41 @@ fn main() -> ExitCode {
 }
 
 fn run() -> Result<u8> {
-    if std::env::args_os().len() > 1 {
-        return Err("no options are supported yet; run it as just `termimon`".into());
+    let options: Vec<_> = std::env::args().skip(1).collect();
+    match options.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+        [] => run_shell(),
+        ["-select" | "--select"] => {
+            match select()? {
+                Some(partner) => println!("{} 선택 완료!", partner.name),
+                None => println!("선택하지 않고 닫았어요."),
+            }
+            Ok(0)
+        }
+        _ => Err("사용법: termimon [-select]".into()),
     }
+}
+
+/// Lets the user pick a partner and saves it.
+fn select() -> Result<Option<Partner>> {
+    let file = partner::path()?;
+    let current = partner::load(&file).map_or(Kind::Pokemon, |p| p.kind);
+    let chosen = gallery::choose(current)?;
+    if let Some(partner) = &chosen {
+        partner::save(&file, partner)?;
+    }
+    Ok(chosen)
+}
+
+fn run_shell() -> Result<u8> {
     if std::env::var_os(MARKER).is_some() {
-        return Err("already running in this terminal (type `exit` to leave)".into());
+        return Err("이 터미널에서 이미 실행 중이에요 (끝내려면 exit)".into());
     }
     if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
-        return Err("must be run in a terminal".into());
+        return Err(NOT_A_TERMINAL.into());
+    }
+    let partner_file = partner::path()?;
+    if partner::load(&partner_file).is_none() {
+        select()?;
     }
 
     let (cols, rows) = terminal::size()?;
@@ -75,7 +112,7 @@ fn run() -> Result<u8> {
         let _ = events.send(Event::Exited(code));
     });
 
-    play(&inbox, (rows, cols), |rows, cols| {
+    play(&inbox, (rows, cols), &partner_file, |rows, cols| {
         Ok(pty.master.resize(pty_size(rows, cols))?)
     })
 }
@@ -84,11 +121,13 @@ fn run() -> Result<u8> {
 fn play(
     inbox: &Receiver<Event>,
     mut size: (u16, u16),
+    partner_file: &Path,
     resize_shell: impl Fn(u16, u16) -> Result<()>,
 ) -> Result<u8> {
-    let mut overlay = Overlay::new(size.0, size.1);
-    let mut pet = Pet::new(seed());
-    let mut next_tick = Instant::now() + TICK;
+    let mut overlay = Overlay::new(size.0, size.1, Colours::detect());
+    let mut pet = Pet::new(seed(), pet::placeholder());
+    let mut partner = PartnerWatch::new(partner_file);
+    let mut next_tick = Instant::now();
     let mut exit_code = None;
 
     loop {
@@ -117,6 +156,9 @@ fn play(
 
         if Instant::now() >= next_tick {
             next_tick = Instant::now() + TICK;
+            if let Some(chosen) = partner.changed() {
+                pet.set_picture(chosen.sprite);
+            }
             pet.tick(size.1);
             let (cols, rows) = terminal::size()?;
             if (rows, cols) != size {
@@ -130,6 +172,32 @@ fn play(
             _ => overlay.erase(&mut out),
         }
         show(&out)?;
+    }
+}
+
+/// Notices when `termimon -select` picks someone else, even in another window.
+struct PartnerWatch {
+    file: PathBuf,
+    seen: Option<SystemTime>,
+}
+
+impl PartnerWatch {
+    fn new(file: &Path) -> Self {
+        PartnerWatch {
+            file: file.to_owned(),
+            seen: None,
+        }
+    }
+
+    fn changed(&mut self) -> Option<Partner> {
+        let modified = std::fs::metadata(&self.file)
+            .and_then(|m| m.modified())
+            .ok();
+        if modified == self.seen {
+            return None;
+        }
+        self.seen = modified;
+        partner::load(&self.file)
     }
 }
 
