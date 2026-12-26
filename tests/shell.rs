@@ -472,3 +472,12 @@ fn shows_real_pictures_when_the_terminal_can() {
     wait_for(&mut s, "a=d,d=I");
     assert_eq!(s.exit_code(), 5);
 }
+
+#[test]
+#[cfg(target_os = "linux")]
+fn desktop_pet_explains_a_missing_desktop() {
+    let home = Home::with_partner();
+    let mut s = Session::start(&home, &["-desktop"], &[("DISPLAY", "")]);
+    s.wait_for("reason", |t| t.contains("화면에 연결할 수 없어요"));
+    assert_eq!(s.exit_code(), 1);
+}

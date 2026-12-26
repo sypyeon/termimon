@@ -1,0 +1,14 @@
+//! The partner walking around the desktop instead of a terminal.
+
+#[cfg(target_os = "linux")]
+mod walker;
+#[cfg(target_os = "linux")]
+mod x11;
+
+#[cfg(target_os = "linux")]
+pub use x11::run;
+
+#[cfg(not(target_os = "linux"))]
+pub fn run(_: &std::path::Path, _: &std::path::Path) -> crate::Result<u8> {
+    Err("데스크톱 펫은 아직 Linux에서만 돼요".into())
+}

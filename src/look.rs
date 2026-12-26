@@ -58,7 +58,7 @@ impl Frames {
     pub fn images(facing_left: &RgbaImage, support: Support) -> Option<Self> {
         let protocol = support.protocol?;
         let cell = support.cell.unwrap_or(USUAL_CELL);
-        let left = enlarge(facing_left, cell);
+        let left = fill(facing_left, (SPACE.1 * cell.1, SPACE.0 * cell.0));
         let right = imageops::flip_horizontal(&left);
         // Other programs number their pictures too, usually from 1.
         let mut id = 1_000_000 + Random::from_clock().below(1_000_000_000) as u32;
@@ -79,17 +79,16 @@ impl Frames {
     }
 }
 
-/// Resizes a picture to fill the space. Pixel art grows only by whole
-/// numbers, which keeps every pixel square and sharp.
-fn enlarge(picture: &RgbaImage, cell: (u32, u32)) -> RgbaImage {
+/// Resizes a picture to fill a space of this width and height. Pixel art
+/// grows only by whole numbers, which keeps every pixel square and sharp.
+pub fn fill(picture: &RgbaImage, space: (u32, u32)) -> RgbaImage {
     let (width, height) = picture.dimensions();
-    let (space_height, space_width) = (SPACE.0 * cell.0, SPACE.1 * cell.1);
-    let times = (space_width / width).min(space_height / height);
+    let times = (space.0 / width).min(space.1 / height);
     if times >= 1 {
         return imageops::resize(picture, width * times, height * times, FilterType::Nearest);
     }
     let fits = image::DynamicImage::from(picture.clone());
-    fits.resize(space_width, space_height, FilterType::Triangle)
+    fits.resize(space.0, space.1, FilterType::Triangle)
         .into_rgba8()
 }
 
@@ -115,14 +114,14 @@ mod tests {
     #[test]
     fn pixel_art_grows_by_whole_numbers() {
         let picture = RgbaImage::from_pixel(39, 46, Rgba([9, 9, 9, 255]));
-        assert_eq!(enlarge(&picture, (20, 10)).dimensions(), (39 * 3, 46 * 3));
-        assert_eq!(enlarge(&picture, (40, 20)).dimensions(), (39 * 6, 46 * 6));
+        assert_eq!(fill(&picture, (160, 160)).dimensions(), (39 * 3, 46 * 3));
+        assert_eq!(fill(&picture, (320, 320)).dimensions(), (39 * 6, 46 * 6));
     }
 
     #[test]
     fn large_pictures_shrink_to_fit() {
         let picture = RgbaImage::from_pixel(320, 200, Rgba([9, 9, 9, 255]));
-        assert_eq!(enlarge(&picture, (20, 10)).dimensions(), (160, 100));
+        assert_eq!(fill(&picture, (160, 160)).dimensions(), (160, 100));
     }
 
     #[test]

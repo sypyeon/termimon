@@ -73,6 +73,14 @@ termimon -pet on
 
 켜져 있는 termimon에 바로 반영되고, 다음에 실행할 때도 유지됩니다.
 
+### 데스크톱 펫 (시제품, Linux만)
+
+```sh
+termimon -desktop
+```
+
+파트너가 화면 아래쪽을 걸어 다닙니다. 끌어서 옮길 수 있고, 오른쪽 클릭하거나 터미널에서 Ctrl+C를 누르면 끝납니다. `-select`와 `-pet on|off`도 바로 반영됩니다.
+
 ### 동작
 
 - vim, less 같은 전체 화면 프로그램을 쓰는 동안에는 숨습니다.
@@ -100,6 +108,7 @@ termimon은 셸을 가상 터미널(PTY) 안에서 실행하고, 출력을 그�
 | `src/overlay.rs` | 펫을 그리고, 지울 때 가려진 글자를 복원 |
 | `src/scanner.rs` | 출력이 글자나 제어 코드 중간에서 끊겼는지 판단 |
 | `src/pet.rs` | 펫의 움직임 |
+| `src/desktop/` | 데스크톱 펫의 창과 움직임 |
 | `src/sprite.rs` | 그림을 줄이고 터미널 문자로 표시 |
 | `src/monsters.rs` | 몬스터 목록과 그림 내려받기 |
 | `src/gallery.rs` | `-select` 선택 화면 |

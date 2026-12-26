@@ -1,4 +1,5 @@
 mod commits;
+mod desktop;
 mod gallery;
 mod games;
 mod github;
@@ -89,6 +90,13 @@ fn run() -> Result<u8> {
                 }
             );
             Ok(0)
+        }
+        ["-desktop" | "--desktop"] => {
+            let partner_file = partner::path()?;
+            if partner::load(&partner_file).is_none() {
+                select()?;
+            }
+            desktop::run(&partner_file, &partner::hidden_path()?)
         }
         ["-game" | "--game"] => games::run().map(|()| 0),
         ["-status" | "--status"] => {
