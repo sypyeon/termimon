@@ -1,7 +1,8 @@
 //! The partner: its picture and how it wanders.
 
+use crate::look::{Frames, Look};
 use crate::random::Random;
-use crate::sprite::{Sprite, cells};
+use crate::sprite::Sprite;
 
 /// Shown until a monster is chosen. Like most monster pictures it faces left.
 /// `o` outline, `b` body, `l` light belly, `w`/`k` eye, `r` cheek.
@@ -23,7 +24,7 @@ const MIN_COLS: u16 = 40;
 const MAX_ROAM: u16 = 30;
 
 pub struct Pet {
-    picture: Sprite,
+    frames: Frames,
     /// Distance from the rightmost spot, so resizing keeps it at the right.
     offset: u16,
     going_left: bool,
@@ -35,9 +36,9 @@ pub struct Pet {
 }
 
 impl Pet {
-    pub fn new(random: Random, picture: Sprite) -> Self {
+    pub fn new(random: Random, frames: Frames) -> Self {
         Pet {
-            picture,
+            frames,
             offset: 0,
             going_left: true,
             remaining: 10,
@@ -47,8 +48,8 @@ impl Pet {
         }
     }
 
-    pub fn set_picture(&mut self, picture: Sprite) {
-        self.picture = picture;
+    pub fn set_frames(&mut self, frames: Frames) {
+        self.frames = frames;
     }
 
     /// Advances one animation step inside a terminal of the given size.
@@ -87,20 +88,13 @@ impl Pet {
             .then(|| (0, cols - space - self.offset.min(self.roam(cols))))
     }
 
-    /// The picture turned the way it walks, hopping by one pixel.
-    pub fn sprite(&self) -> Sprite {
-        let mut sprite = self.picture.clone();
-        if !self.going_left {
-            sprite.iter_mut().for_each(|row| row.reverse());
-        }
-        let gap = vec![None; self.width().into()];
-        let at = if self.step { sprite.len() } else { 0 };
-        sprite.insert(at, gap);
-        sprite
+    /// The picture turned the way it walks.
+    pub fn look(&self) -> &Look {
+        self.frames.get(self.going_left, self.step)
     }
 
     fn width(&self) -> u16 {
-        cells(&self.picture).1
+        self.look().cells().1
     }
 
     /// How far left it may wander: never past the middle of the screen.
@@ -135,12 +129,12 @@ mod tests {
     #[test]
     fn wanders_inside_the_right_part_of_the_screen() {
         for cols in [40u16, 80, 200] {
-            let mut pet = Pet::new(Random::new(1), placeholder());
+            let mut pet = Pet::new(Random::new(1), Frames::text(placeholder()));
             let mut seen = HashSet::new();
             for _ in 0..2000 {
                 pet.tick(cols);
                 let (row, col) = pet.position(cols).unwrap();
-                let width = pet.sprite()[0].len() as u16;
+                let width = pet.look().cells().1;
                 assert_eq!(row, 0);
                 assert!(col >= cols / 2, "col {col} of {cols}");
                 assert!(col + width < cols, "col {col} of {cols}");
@@ -152,7 +146,7 @@ mod tests {
 
     #[test]
     fn moves_at_most_one_cell_per_tick() {
-        let mut pet = Pet::new(Random::new(7), placeholder());
+        let mut pet = Pet::new(Random::new(7), Frames::text(placeholder()));
         let mut last = pet.position(80).unwrap().1;
         for _ in 0..500 {
             pet.tick(80);
@@ -164,7 +158,7 @@ mod tests {
 
     #[test]
     fn hides_when_too_narrow_and_survives_shrinking() {
-        let mut pet = Pet::new(Random::new(1), placeholder());
+        let mut pet = Pet::new(Random::new(1), Frames::text(placeholder()));
         for _ in 0..200 {
             pet.tick(200);
         }
@@ -172,32 +166,32 @@ mod tests {
         pet.tick(20);
         pet.tick(40);
         let (_, col) = pet.position(40).unwrap();
-        assert!(col + (pet.sprite()[0].len() as u16) < 40);
+        assert!(col + (pet.look().cells().1) < 40);
     }
 
     #[test]
-    fn sprite_is_rectangular_and_faces_its_direction() {
-        let mut pet = Pet::new(Random::new(1), placeholder());
-        let mut pictures = HashSet::new();
+    fn hops_and_turns_while_walking() {
+        let mut pet = Pet::new(Random::new(1), Frames::text(placeholder()));
+        let mut looks = vec![];
         for _ in 0..500 {
             pet.tick(80);
-            let s = pet.sprite();
-            assert!(s.iter().all(|r| r.len() == s[0].len()));
-            pictures.insert(s);
+            if !looks.contains(pet.look()) {
+                looks.push(pet.look().clone());
+            }
         }
-        assert!(pictures.len() >= 4, "two steps, two directions");
+        assert_eq!(looks.len(), 4, "two steps, two directions");
     }
 
     #[test]
     fn a_new_picture_changes_size_but_stays_on_screen() {
-        let mut pet = Pet::new(Random::new(1), placeholder());
+        let mut pet = Pet::new(Random::new(1), Frames::text(placeholder()));
         for _ in 0..40 {
             pet.tick(80);
         }
-        pet.set_picture(vec![vec![Some([9, 9, 9]); 24]; 3]);
+        pet.set_frames(Frames::text(vec![vec![Some([9, 9, 9]); 24]; 3]));
         let (_, col) = pet.position(80).unwrap();
         assert!((40..80 - 24).contains(&col));
-        assert_eq!(pet.sprite()[0].len(), 24);
+        assert_eq!(pet.look().cells().1, 24);
         assert_eq!(pet.position(45), None);
     }
 }

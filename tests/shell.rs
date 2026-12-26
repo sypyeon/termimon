@@ -94,6 +94,7 @@ impl Session {
         }
         cmd.env_remove("TERMIMON");
         cmd.env_remove("TERMIMON_GITHUB_TOKEN");
+        cmd.env_remove("TERMIMON_GRAPHICS");
         cmd.env("SHELL", "/bin/sh");
         cmd.env("PS1", "$ ");
         for (k, v) in env {
@@ -439,4 +440,35 @@ fn snake_game_ends_at_the_wall() {
     write!(s.keyboard, "\r").unwrap();
     s.wait_for("game", |t| t.contains("먹이 0") && t.contains('┌'));
     s.wait_for("result", |t| t.contains("다시 하기"));
+}
+
+#[test]
+fn shows_real_pictures_when_the_terminal_can() {
+    let home = Home::with_partner();
+    std::fs::copy(
+        home.cache().join("pokemon/1.png"),
+        home.cache().join("pokemon/2.png"),
+    )
+    .unwrap();
+    let mut s = Session::start(&home, &[], &[]);
+    let mut received = vec![];
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut wait_for = |s: &mut Session, part: &str| {
+        while !String::from_utf8_lossy(&received).contains(part) {
+            assert!(Instant::now() < deadline, "no {part:?}");
+            if let Ok(bytes) = s.output.recv_timeout(Duration::from_millis(50)) {
+                received.extend(bytes);
+            }
+        }
+    };
+    wait_for(&mut s, "a=q,");
+    // Typed before the answer, and must still reach the shell.
+    write!(s.keyboard, "echo early-$((40+2))\r").unwrap();
+    write!(s.keyboard, "\x1b_Gi=31;OK\x1b\\\x1b[6;20;10t\x1b[?62;c").unwrap();
+    wait_for(&mut s, "early-42");
+    wait_for(&mut s, "a=t,f=100");
+    wait_for(&mut s, "a=p,");
+    s.type_line("exit 5");
+    wait_for(&mut s, "a=d,d=I");
+    assert_eq!(s.exit_code(), 5);
 }

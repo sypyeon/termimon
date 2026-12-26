@@ -1,12 +1,15 @@
 //! Draws a sprite over a live terminal without disturbing what is underneath.
 
+use std::collections::HashSet;
 use std::num::NonZeroU16;
 
 use unicode_width::UnicodeWidthStr;
 use vt100::{Cell, Color};
 
+use crate::graphics;
+use crate::look::Look;
 use crate::scanner::Scanner;
-use crate::sprite::{Colours, Sprite, cells, move_to, paint, push};
+use crate::sprite::{Colours, move_to, paint, push};
 
 /// Rows remembered above the screen, so growing the window can bring them back.
 const SCROLLBACK: usize = 200;
@@ -19,6 +22,8 @@ pub struct Overlay {
     drawn: Option<Scene>,
     repaint: bool,
     colours: Colours,
+    /// Pictures the terminal has been given, by id.
+    uploaded: HashSet<u32>,
 }
 
 impl Overlay {
@@ -29,6 +34,7 @@ impl Overlay {
             drawn: None,
             repaint: false,
             colours,
+            uploaded: HashSet::new(),
         }
     }
 
@@ -39,17 +45,17 @@ impl Overlay {
         out.extend_from_slice(bytes);
         self.scanner.feed(bytes);
         self.shadow.process(bytes);
+        // These may have removed our pictures: a reset, clearing the screen,
+        // or another program's picture command.
+        let risky: [&[u8]; 4] = [b"\x1bc", b"\x1b[2J", b"\x1b[3J", b"\x1b_G"];
+        if risky.iter().any(|part| contains(bytes, part)) {
+            self.uploaded.clear();
+        }
     }
 
     /// Shows the sprite at a (row, column) cell with an optional label below,
     /// or hides whatever would be in the way.
-    pub fn draw(
-        &mut self,
-        sprite: &Sprite,
-        at: (u16, u16),
-        label: Option<&str>,
-        out: &mut Vec<u8>,
-    ) {
+    pub fn draw(&mut self, look: &Look, at: (u16, u16), label: Option<&str>, out: &mut Vec<u8>) {
         // Full-screen programs own the whole screen, so leave them alone.
         if !self.scanner.at_boundary() || self.shadow.screen().alternate_screen() {
             return;
@@ -57,19 +63,33 @@ impl Overlay {
         if self.repaint {
             // Terminals disagree on how to reflow text, so start afresh.
             out.extend_from_slice(self.shadow.screen().contents_formatted().as_bytes());
+            // Pictures may survive that.
+            for &id in &self.uploaded {
+                graphics::forget(id, out);
+            }
+            self.uploaded.clear();
             self.repaint = false;
         }
         let cols = self.shadow.screen().size().1.get();
         let scene = [label, None]
             .into_iter()
-            .map(|label| Scene::new(sprite, at, label, cols))
+            .map(|label| Scene::new(look, at, label, cols))
             .find(|scene| !self.blocked(scene.area()));
         if scene == self.drawn {
             return;
         }
         self.erase(out);
         if let Some(scene) = &scene {
-            paint(&scene.sprite, scene.at, self.colours, out);
+            match &scene.look {
+                Look::Text(sprite) => paint(sprite, scene.at, self.colours, out),
+                Look::Image(canvas) => {
+                    if self.uploaded.insert(canvas.id) {
+                        canvas.upload(out);
+                    }
+                    move_to(scene.at.0, scene.at.1, out);
+                    canvas.show(out);
+                }
+            }
             if let Some((text, (row, col))) = &scene.label {
                 move_to(*row, *col, out);
                 push(out, format_args!("\x1b[0;1;7m{text}"));
@@ -84,11 +104,22 @@ impl Overlay {
         let Some(scene) = self.drawn.take() else {
             return;
         };
+        if let Look::Image(canvas) = &scene.look {
+            canvas.hide(out);
+        }
         let area = scene.area();
         for row in area.top..area.bottom {
             self.paint_text(row, area.left, area.right, out);
         }
         self.restore_state(out);
+    }
+
+    /// Leaves the terminal as if nothing had ever been drawn.
+    pub fn close(&mut self, out: &mut Vec<u8>) {
+        self.erase(out);
+        for id in self.uploaded.drain() {
+            graphics::forget(id, out);
+        }
     }
 
     pub fn resize(&mut self, rows: u16, cols: u16) {
@@ -147,7 +178,7 @@ impl Overlay {
 /// Something shown on top of the shell.
 #[derive(PartialEq)]
 struct Scene {
-    sprite: Sprite,
+    look: Look,
     at: (u16, u16),
     /// Text and its position.
     label: Option<(String, (u16, u16))>,
@@ -164,8 +195,8 @@ struct Area {
 
 impl Scene {
     /// Centres the label under the sprite, nudged to stay on the screen.
-    fn new(sprite: &Sprite, at: (u16, u16), label: Option<&str>, cols: u16) -> Self {
-        let (height, width) = cells(sprite);
+    fn new(look: &Look, at: (u16, u16), label: Option<&str>, cols: u16) -> Self {
+        let (height, width) = look.cells();
         let label = label.map(|text| {
             let text = format!(" {text} ");
             let length = text.width() as u16;
@@ -174,14 +205,14 @@ impl Scene {
             (text, (at.0 + height, col))
         });
         Scene {
-            sprite: sprite.clone(),
+            look: look.clone(),
             at,
             label,
         }
     }
 
     fn area(&self) -> Area {
-        let (height, width) = cells(&self.sprite);
+        let (height, width) = self.look.cells();
         let mut area = Area {
             top: self.at.0,
             bottom: self.at.0 + height,
@@ -195,6 +226,10 @@ impl Scene {
         }
         area
     }
+}
+
+fn contains(bytes: &[u8], part: &[u8]) -> bool {
+    bytes.windows(part.len()).any(|w| w == part)
 }
 
 fn at_least_one(v: u16) -> NonZeroU16 {
@@ -229,7 +264,9 @@ fn style(cell: &Cell, out: &mut Vec<u8>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::graphics::{Canvas, Protocol};
     use std::num::NonZeroU16;
+    use std::rc::Rc;
 
     const AT: (u16, u16) = (0, 30);
 
@@ -241,8 +278,13 @@ mod tests {
         vt100::Parser::new(n(rows), n(cols), 100)
     }
 
-    fn sprite() -> Sprite {
-        vec![vec![Some([1, 2, 3]); 6]; 4]
+    fn sprite() -> Look {
+        Look::Text(vec![vec![Some([1, 2, 3]); 6]; 4])
+    }
+
+    fn picture(id: u32, protocol: Protocol) -> Look {
+        let img = image::RgbaImage::from_pixel(60, 40, image::Rgba([1, 2, 3, 255]));
+        Look::Image(Rc::new(Canvas::new(id, &img, (20, 10), protocol).unwrap()))
     }
 
     /// `real` sees what the user's terminal sees; `plain` sees the shell alone.
@@ -422,6 +464,47 @@ mod tests {
         r.draw_label((0, 30), "+20 EXP");
         assert!(r.visible());
         assert!(!r.real.screen().contents().contains("EXP"));
+    }
+
+    #[test]
+    fn pictures_leave_no_trace() {
+        for protocol in [Protocol::Kitty, Protocol::Sixel] {
+            let mut r = Rig::new();
+            for i in 0..30 {
+                r.feed("가나다라마바사아자차카타파하가나다라마바\r\n".as_bytes());
+                let mut out = vec![];
+                let look = picture(1 + i % 2, protocol);
+                r.overlay.draw(&look, (0, 28), Some("+10 EXP"), &mut out);
+                r.real.process(&out);
+            }
+            r.erase();
+            r.assert_untouched();
+        }
+    }
+
+    #[test]
+    fn kitty_pictures_are_uploaded_once_and_removed_at_the_end() {
+        let mut overlay = Overlay::new(10, 40, Colours::Full);
+        let look = picture(77, Protocol::Kitty);
+        let mut step = |text: &[u8]| {
+            let mut out = vec![];
+            overlay.feed(text, &mut out);
+            overlay.draw(&look, AT, None, &mut out);
+            String::from_utf8(out).unwrap()
+        };
+        let first = step(b"\r\n\r\n\r\n\r\n");
+        assert!(first.contains("a=t,") && first.contains("a=p,i=77"));
+        let second = step(b"x");
+        assert!(!second.contains("a=t,"));
+        let (hidden, shown) = (second.find("a=d,d=i,i=77"), second.find("a=p,i=77"));
+        assert!(hidden.unwrap() < second.find('x').unwrap() && hidden < shown);
+        // Uploaded again when it may have been cleared.
+        for clearing in [&b"\x1bc"[..], b"\x1b[H\x1b[2J"] {
+            assert!(step(clearing).contains("a=t,"));
+        }
+        let mut out = vec![];
+        overlay.close(&mut out);
+        assert!(String::from_utf8(out).unwrap().contains("a=d,d=I,i=77"));
     }
 
     #[test]

@@ -4,6 +4,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
+use image::RgbaImage;
 use serde::{Deserialize, Serialize};
 
 use crate::sprite::{self, Sprite};
@@ -105,6 +106,11 @@ impl Store {
     pub fn saved_picture(&self, kind: Kind, id: u32) -> Option<Sprite> {
         let bytes = fs::read(self.picture_file(kind, id)).ok()?;
         sprite::from_image(&bytes, sprite::MAX_SIDE).ok()
+    }
+
+    /// The original picture in full size, if it was downloaded before.
+    pub fn saved_original(&self, kind: Kind, id: u32) -> Option<RgbaImage> {
+        sprite::decode(&fs::read(self.picture_file(kind, id)).ok()?).ok()
     }
 
     fn picture_file(&self, kind: Kind, id: u32) -> PathBuf {

@@ -16,19 +16,26 @@ pub const MAX_SIDE: u32 = 16;
 /// Samples per side taken from the original for each shrunken pixel.
 const SAMPLES: u32 = 8;
 
-/// Decodes an image, trims its empty border and shrinks it to `max_side`.
-pub fn from_image(bytes: &[u8], max_side: u32) -> Result<Sprite> {
+/// Decodes an image, dropping its background and empty border.
+pub fn decode(bytes: &[u8]) -> Result<RgbaImage> {
     let mut img = image::load_from_memory(bytes)?.to_rgba8();
     if img.pixels().all(|p| p[3] == 255) {
         remove_background(&mut img);
     }
-    let solid = || img.enumerate_pixels().filter(|(_, _, p)| p[3] > 127);
-    let bounds = solid().fold(None, |b, (x, y, _)| {
+    let solid = img.enumerate_pixels().filter(|(_, _, p)| p[3] > 127);
+    let bounds = solid.fold(None, |b, (x, y, _)| {
         let (l, t, r, b) = b.unwrap_or((x, y, x, y));
         Some((l.min(x), t.min(y), r.max(x), b.max(y)))
     });
     let (left, top, right, bottom) = bounds.ok_or("empty picture")?;
     let (width, height) = (right - left + 1, bottom - top + 1);
+    Ok(image::imageops::crop_imm(&img, left, top, width, height).to_image())
+}
+
+/// Decodes an image and shrinks it to `max_side`.
+pub fn from_image(bytes: &[u8], max_side: u32) -> Result<Sprite> {
+    let img = decode(bytes)?;
+    let (width, height) = img.dimensions();
     let scale = f64::from(width.max(height)) / f64::from(max_side);
     let scale = scale.max(1.0);
     let shrink = |side: u32| ((f64::from(side) / scale).round() as u32).max(1);
@@ -39,8 +46,8 @@ pub fn from_image(bytes: &[u8], max_side: u32) -> Result<Sprite> {
             let source = |at: u32, sub: u32, from: u32, to: u32| {
                 (at * SAMPLES + sub) * from / (to * SAMPLES)
             };
-            let sx = left + source(x, i % SAMPLES, width, out_width);
-            let sy = top + source(y, i / SAMPLES, height, out_height);
+            let sx = source(x, i % SAMPLES, width, out_width);
+            let sy = source(y, i / SAMPLES, height, out_height);
             let [r, g, b, a] = img.get_pixel(sx, sy).0;
             (a > 127).then_some([r, g, b])
         });

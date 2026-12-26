@@ -2,8 +2,10 @@ mod commits;
 mod gallery;
 mod games;
 mod github;
+mod graphics;
 mod growth;
 mod http;
+mod look;
 mod monsters;
 mod overlay;
 mod partner;
@@ -16,13 +18,15 @@ mod sprite;
 use std::io::{self, IsTerminal, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, SyncSender, channel, sync_channel};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
 use crossterm::terminal;
 use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 
+use graphics::Support;
+use look::Frames;
 use monsters::{Kind, Store};
 use overlay::Overlay;
 use partner::Partner;
@@ -146,14 +150,21 @@ fn run_shell() -> Result<u8> {
     let mut start = format!("\x1b[{rows};1H").into_bytes();
     start.extend(std::iter::repeat_n(b'\n', rows.into()));
     start.extend_from_slice(b"\x1b[H");
+    start.extend_from_slice(graphics::QUESTION);
     show(&start)?;
+
+    let (typed, keys) = channel();
+    thread::spawn(move || read_keys(typed));
+    let (support, typed_early) = graphics::listen(|wait| keys.recv_timeout(wait).ok());
+    // Some terminals print questions they do not understand.
+    show(b"\x1b[m\x1b[H\x1b[J")?;
 
     // Bounded, so a flood of output slows the program down, not fills memory.
     let (events, inbox) = sync_channel(64);
     let output = events.clone();
     let announcements = events.clone();
     thread::spawn(move || forward_output(reader, output));
-    thread::spawn(move || forward_keys(keyboard));
+    thread::spawn(move || forward_keys(typed_early, &keys, keyboard));
     // Failing to count commits is no reason to disturb the shell; the same
     // problem is reported by `termimon -status`.
     thread::spawn(move || growth::watch(|m| announcements.send(Event::Announce(m)).is_ok()));
@@ -167,6 +178,7 @@ fn run_shell() -> Result<u8> {
     play(
         &inbox,
         (rows, cols),
+        support,
         (&partner_file, &hidden_file),
         |rows, cols| Ok(pty.master.resize(pty_size(rows, cols))?),
     )
@@ -176,12 +188,15 @@ fn run_shell() -> Result<u8> {
 fn play(
     inbox: &Receiver<Event>,
     mut size: (u16, u16),
+    mut support: Support,
     (partner_file, hidden_file): (&Path, &Path),
     resize_shell: impl Fn(u16, u16) -> Result<()>,
 ) -> Result<u8> {
     let mut overlay = Overlay::new(size.0, size.1, Colours::detect());
-    let mut pet = Pet::new(Random::from_clock(), pet::placeholder());
-    let mut partner = PartnerWatch::new(partner_file);
+    let mut pet = Pet::new(Random::from_clock(), Frames::text(pet::placeholder()));
+    let mut watch = PartnerWatch::new(partner_file);
+    let mut partner = None;
+    support.cell = support.cell.or_else(cell_size);
     let mut next_tick = Instant::now();
     let mut hidden = hidden_file.exists();
     let mut message: Option<(String, u32)> = None;
@@ -206,7 +221,7 @@ fn play(
             }
             Err(RecvTimeoutError::Timeout) if exit_code.is_none() => {}
             Err(_) => {
-                overlay.erase(&mut out);
+                overlay.close(&mut out);
                 show(&out)?;
                 return Ok(exit_code.unwrap_or(1));
             }
@@ -214,8 +229,9 @@ fn play(
 
         if Instant::now() >= next_tick {
             next_tick = Instant::now() + TICK;
-            if let Some(chosen) = partner.changed() {
-                pet.set_picture(chosen.sprite);
+            if let Some(chosen) = watch.changed() {
+                pet.set_frames(frames(&chosen, support));
+                partner = Some(chosen);
             }
             hidden = hidden_file.exists();
             pet.tick(size.1);
@@ -225,17 +241,45 @@ fn play(
                 size = (rows, cols);
                 overlay.resize(rows, cols);
                 resize_shell(rows, cols)?;
+                // Zooming changes both the number of cells and their size.
+                let cell = cell_size().or(support.cell);
+                if cell != support.cell
+                    && let Some(partner) = &partner
+                {
+                    support.cell = cell;
+                    pet.set_frames(frames(partner, support));
+                }
             }
         }
         match pet.position(size.1) {
             Some(at) if exit_code.is_none() && !hidden => {
                 let label = message.as_ref().map(|(text, _)| text.as_str());
-                overlay.draw(&pet.sprite(), at, label, &mut out);
+                overlay.draw(pet.look(), at, label, &mut out);
             }
             _ => overlay.erase(&mut out),
         }
         show(&out)?;
     }
+}
+
+/// Shows the original picture if possible, and text blocks otherwise.
+fn frames(partner: &Partner, support: Support) -> Frames {
+    let images = || {
+        support.protocol?;
+        let original = Store::new()
+            .ok()?
+            .saved_original(partner.kind, partner.id)?;
+        Frames::images(&original, support)
+    };
+    images().unwrap_or_else(|| Frames::text(partner.sprite.clone()))
+}
+
+/// Height and width of a cell in pixels, if the system knows.
+fn cell_size() -> Option<(u32, u32)> {
+    let window = terminal::window_size().ok()?;
+    let height = window.height.checked_div(window.rows)?;
+    let width = window.width.checked_div(window.columns)?;
+    (height > 0 && width > 0).then_some((height.into(), width.into()))
 }
 
 /// Notices when `termimon -select` picks someone else, even in another window.
@@ -281,7 +325,7 @@ fn forward_output(mut reader: impl Read, events: SyncSender<Event>) {
     }
 }
 
-fn forward_keys(mut shell: impl Write) {
+fn read_keys(typed: Sender<Vec<u8>>) {
     let mut stdin = io::stdin();
     let mut buf = [0; 4096];
     loop {
@@ -291,7 +335,15 @@ fn forward_keys(mut shell: impl Write) {
             Ok(n @ 1..) => &buf[..n],
             _ => return,
         };
-        if shell.write_all(keys).and_then(|()| shell.flush()).is_err() {
+        if typed.send(keys.to_vec()).is_err() {
+            return;
+        }
+    }
+}
+
+fn forward_keys(typed_early: Vec<u8>, keys: &Receiver<Vec<u8>>, mut shell: impl Write) {
+    for keys in std::iter::once(typed_early).chain(keys) {
+        if shell.write_all(&keys).and_then(|()| shell.flush()).is_err() {
             return;
         }
     }

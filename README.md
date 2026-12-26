@@ -80,6 +80,16 @@ termimon -pet on
 - 창이 좁으면(약 40칸 미만) 나타나지 않습니다.
 - 몬스터를 고를 때와 GitHub를 연결했을 때만 인터넷을 씁니다. 받은 목록과 그림은 사용자 캐시 폴더에 저장됩니다.
 
+## 선명한 그림
+
+이미지를 표시할 수 있는 터미널에서는 펫을 원본 도트 그림 그대로 보여 줘요. 시작할 때 터미널에 물어보고 알아서 골라요.
+
+- Kitty 방식: Kitty, Ghostty, WezTerm, Konsole
+- Sixel 방식: iTerm2, 최신 Windows Terminal, xterm
+- 그 밖의 터미널(macOS 기본 터미널 등)에서는 글자 블록으로 그려요.
+
+직접 고르려면 `TERMIMON_GRAPHICS`를 `kitty`, `sixel`, `text` 중 하나로 정하고 시작하세요.
+
 ## 구조
 
 termimon은 셸을 가상 터미널(PTY) 안에서 실행하고, 출력을 그대로 전달하면서 그 위에 펫을 그립니다.
