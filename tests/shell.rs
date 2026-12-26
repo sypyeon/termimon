@@ -401,7 +401,42 @@ fn an_outdated_saved_picture_is_redrawn_on_start() {
         home.cache().join("pokemon/2.png"),
     )
     .unwrap();
-    let mut s = Session::start(&home, &[], &[]);
-    s.wait_for("the eight pixels wide picture", |t| t.contains("▀▀▀▀▀▀▀▀"));
+    for args in [&["-game"][..], &[]] {
+        let mut s = Session::start(&home, args, &[]);
+        s.wait_for("the eight pixels wide picture", |t| t.contains("▀▀▀▀▀▀▀▀"));
+    }
     assert_eq!(saved_name(&home).as_deref(), Some("x"));
+}
+
+#[test]
+fn typing_game_earns_experience() {
+    let home = Home::with_partner();
+    let mut s = Session::start(&home, &["-game"], &[]);
+    s.wait_for("menu", |t| t.contains("1. 뱀") && has_pet(t));
+    write!(s.keyboard, "3").unwrap();
+    s.wait_for("game", |t| t.contains("영어 타자") && t.contains('>'));
+    for right in 1..=3 {
+        // The current word is on the fourth line.
+        let word = s.screen.screen().rows(0, 80).nth(3).unwrap();
+        write!(s.keyboard, "{} ", word.trim()).unwrap();
+        s.wait_for("next word", |t| t.contains(&format!("맞힘 {right}")));
+    }
+    write!(s.keyboard, "\x1b").unwrap();
+    s.wait_for("result", |t| {
+        t.contains("맞힌 단어 3개") && t.contains("+6 EXP  (오늘 6/300)")
+    });
+    write!(s.keyboard, "\x1b").unwrap();
+    s.wait_for("menu again", |t| t.contains("1. 뱀"));
+    write!(s.keyboard, "\x1b").unwrap();
+    assert_eq!(s.exit_code(), 0);
+}
+
+#[test]
+fn snake_game_ends_at_the_wall() {
+    let home = Home::with_partner();
+    let mut s = Session::start(&home, &["-game"], &[]);
+    s.wait_for("menu", |t| t.contains("1. 뱀"));
+    write!(s.keyboard, "\r").unwrap();
+    s.wait_for("game", |t| t.contains("먹이 0") && t.contains('┌'));
+    s.wait_for("result", |t| t.contains("다시 하기"));
 }

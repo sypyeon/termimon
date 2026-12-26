@@ -1,5 +1,6 @@
 //! The partner: its picture and how it wanders.
 
+use crate::random::Random;
 use crate::sprite::{Sprite, cells};
 
 /// Shown until a monster is chosen. Like most monster pictures it faces left.
@@ -30,11 +31,11 @@ pub struct Pet {
     remaining: u32,
     walking: bool,
     step: bool,
-    rng: u32,
+    random: Random,
 }
 
 impl Pet {
-    pub fn new(seed: u32, picture: Sprite) -> Self {
+    pub fn new(random: Random, picture: Sprite) -> Self {
         Pet {
             picture,
             offset: 0,
@@ -42,7 +43,7 @@ impl Pet {
             remaining: 10,
             walking: true,
             step: false,
-            rng: seed.max(1),
+            random,
         }
     }
 
@@ -56,9 +57,9 @@ impl Pet {
         self.offset = self.offset.min(roam);
         if self.remaining == 0 {
             self.walking = !self.walking;
-            self.remaining = 8 + self.random() % 20;
+            self.remaining = 8 + self.random.below(20) as u32;
             if self.walking {
-                self.going_left = self.random().is_multiple_of(2);
+                self.going_left = self.random.below(2) == 0;
             }
         }
         self.remaining -= 1;
@@ -108,14 +109,6 @@ impl Pet {
             .saturating_sub(self.width() + MARGIN)
             .min(MAX_ROAM)
     }
-
-    /// Xorshift: plenty for deciding when to take a break.
-    fn random(&mut self) -> u32 {
-        self.rng ^= self.rng << 13;
-        self.rng ^= self.rng >> 17;
-        self.rng ^= self.rng << 5;
-        self.rng
-    }
 }
 
 pub fn placeholder() -> Sprite {
@@ -142,7 +135,7 @@ mod tests {
     #[test]
     fn wanders_inside_the_right_part_of_the_screen() {
         for cols in [40u16, 80, 200] {
-            let mut pet = Pet::new(1, placeholder());
+            let mut pet = Pet::new(Random::new(1), placeholder());
             let mut seen = HashSet::new();
             for _ in 0..2000 {
                 pet.tick(cols);
@@ -159,7 +152,7 @@ mod tests {
 
     #[test]
     fn moves_at_most_one_cell_per_tick() {
-        let mut pet = Pet::new(7, placeholder());
+        let mut pet = Pet::new(Random::new(7), placeholder());
         let mut last = pet.position(80).unwrap().1;
         for _ in 0..500 {
             pet.tick(80);
@@ -171,7 +164,7 @@ mod tests {
 
     #[test]
     fn hides_when_too_narrow_and_survives_shrinking() {
-        let mut pet = Pet::new(1, placeholder());
+        let mut pet = Pet::new(Random::new(1), placeholder());
         for _ in 0..200 {
             pet.tick(200);
         }
@@ -184,7 +177,7 @@ mod tests {
 
     #[test]
     fn sprite_is_rectangular_and_faces_its_direction() {
-        let mut pet = Pet::new(1, placeholder());
+        let mut pet = Pet::new(Random::new(1), placeholder());
         let mut pictures = HashSet::new();
         for _ in 0..500 {
             pet.tick(80);
@@ -197,7 +190,7 @@ mod tests {
 
     #[test]
     fn a_new_picture_changes_size_but_stays_on_screen() {
-        let mut pet = Pet::new(1, placeholder());
+        let mut pet = Pet::new(Random::new(1), placeholder());
         for _ in 0..40 {
             pet.tick(80);
         }

@@ -1,7 +1,7 @@
 //! The `termimon -select` screen: a searchable grid of monsters.
 
 use std::collections::HashMap;
-use std::io::{self, IsTerminal, Write};
+use std::io::{self, IsTerminal};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
@@ -9,12 +9,13 @@ use std::time::Duration;
 
 use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use crossterm::terminal;
-use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+use unicode_width::UnicodeWidthStr;
 
 use crate::Result;
 use crate::monsters::{Kind, Monster, Store};
 use crate::partner::Partner;
-use crate::sprite::{Colours, MAX_SIDE, Sprite, cells, move_to, paint, push};
+use crate::screen::{FullScreen, fit, show_frame, text};
+use crate::sprite::{Colours, MAX_SIDE, Sprite, cells, paint, push};
 
 const CELL_WIDTH: u16 = MAX_SIDE as u16 + 4;
 const PICTURE_HEIGHT: u16 = MAX_SIDE as u16 / 2;
@@ -137,7 +138,7 @@ impl Gallery {
         picture: impl Fn(&Monster) -> Picture<'a>,
     ) -> Vec<u8> {
         let (rows, cols) = size;
-        let mut out = b"\x1b[m\x1b[2J".to_vec();
+        let mut out = vec![];
         if rows < HEADER + CELL_HEIGHT + FOOTER || cols < 2 * CELL_WIDTH {
             text(&mut out, (0, 0), "창을 조금 더 키워 주세요", cols);
             return out;
@@ -217,35 +218,10 @@ fn grid((rows, cols): (u16, u16)) -> (usize, usize) {
     (down.max(1).into(), across.max(1).into())
 }
 
-fn text(out: &mut Vec<u8>, (row, col): (u16, u16), text: &str, max_width: u16) {
-    move_to(row, col, out);
-    push(out, format_args!("{}", fit(text, max_width)));
-}
-
 fn centred(out: &mut Vec<u8>, (row, col): (u16, u16), label: &str) {
     let label = fit(label, CELL_WIDTH - 1);
     let left = (CELL_WIDTH - label.width() as u16) / 2;
     text(out, (row, col + left), &label, CELL_WIDTH);
-}
-
-/// Cuts text to a width in cells, marking the cut.
-fn fit(text: &str, max_width: u16) -> String {
-    let max: usize = max_width.into();
-    if text.width() <= max {
-        return text.to_owned();
-    }
-    let mut width = 0;
-    let mut cut: String = text
-        .chars()
-        .take_while(|c| {
-            width += c.width().unwrap_or(0);
-            width < max
-        })
-        .collect();
-    if max > 0 {
-        cut.push('…');
-    }
-    cut
 }
 
 enum Loaded {
@@ -370,10 +346,7 @@ fn browse(
                 Some(None) => Picture::Missing,
                 None => Picture::Loading,
             });
-            // Ask the terminal to show the whole frame at once.
-            let mut stdout = io::stdout().lock();
-            stdout.write_all(&[b"\x1b[?2026h", &frame[..], b"\x1b[?2026l"].concat())?;
-            stdout.flush()?;
+            show_frame(&frame)?;
         }
 
         if !event::poll(Duration::from_millis(50))? {
@@ -401,25 +374,6 @@ fn browse(
                 }
             }
         }
-    }
-}
-
-/// Switches to the alternate screen; undone on drop.
-struct FullScreen;
-
-impl FullScreen {
-    fn enter() -> io::Result<Self> {
-        terminal::enable_raw_mode()?;
-        let guard = FullScreen;
-        crossterm::execute!(io::stdout(), terminal::EnterAlternateScreen)?;
-        Ok(guard)
-    }
-}
-
-impl Drop for FullScreen {
-    fn drop(&mut self) {
-        let _ = crossterm::execute!(io::stdout(), terminal::LeaveAlternateScreen);
-        let _ = terminal::disable_raw_mode();
     }
 }
 
@@ -569,12 +523,5 @@ mod tests {
             }
         }
         assert!(show(&g, (8, 60)).contains("창을"));
-    }
-
-    #[test]
-    fn long_names_are_cut_to_fit() {
-        assert_eq!(fit("피카츄", 10), "피카츄");
-        assert_eq!(fit("피카츄라이츄", 8), "피카츄…");
-        assert_eq!(fit("abcdef", 4), "abc…");
     }
 }

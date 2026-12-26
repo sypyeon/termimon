@@ -1,5 +1,6 @@
 mod commits;
 mod gallery;
+mod games;
 mod github;
 mod growth;
 mod http;
@@ -7,7 +8,9 @@ mod monsters;
 mod overlay;
 mod partner;
 mod pet;
+mod random;
 mod scanner;
+mod screen;
 mod sprite;
 
 use std::io::{self, IsTerminal, Read, Write};
@@ -15,7 +18,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel};
 use std::thread;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime};
 
 use crossterm::terminal;
 use portable_pty::{CommandBuilder, PtySize, native_pty_system};
@@ -24,6 +27,7 @@ use monsters::{Kind, Store};
 use overlay::Overlay;
 use partner::Partner;
 use pet::Pet;
+use random::Random;
 use sprite::Colours;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
@@ -36,6 +40,7 @@ const DRAIN: Duration = Duration::from_millis(50);
 /// Set for the shell inside, so termimon can tell it is already running.
 const MARKER: &str = "TERMIMON";
 
+const NO_PARTNER: &str = "아직 파트너가 없어요. 먼저 골라 주세요: termimon -select";
 const NOT_A_TERMINAL: &str = "터미널에서 실행해 주세요";
 
 enum Event {
@@ -56,6 +61,8 @@ fn main() -> ExitCode {
 }
 
 fn run() -> Result<u8> {
+    // The old picture still works if this fails.
+    let _ = refresh_picture();
     let options: Vec<_> = std::env::args().skip(1).collect();
     match options.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         [] => run_shell(),
@@ -79,11 +86,12 @@ fn run() -> Result<u8> {
             );
             Ok(0)
         }
+        ["-game" | "--game"] => games::run().map(|()| 0),
         ["-status" | "--status"] => {
             println!("{}", growth::status()?);
             Ok(0)
         }
-        _ => Err("사용법: termimon [-select | -status | -pet on|off]".into()),
+        _ => Err("사용법: termimon [-select | -game | -status | -pet on|off]".into()),
     }
 }
 
@@ -99,11 +107,15 @@ fn select() -> Result<Option<Partner>> {
 }
 
 /// Redraws the saved picture, in case a newer version draws it better.
-fn refresh_picture(file: &Path, mut partner: Partner) -> Result<()> {
+fn refresh_picture() -> Result<()> {
+    let file = partner::path()?;
+    let Some(mut partner) = partner::load(&file) else {
+        return Ok(());
+    };
     let picture = Store::new()?.saved_picture(partner.kind, partner.id);
     if let Some(sprite) = picture.filter(|p| *p != partner.sprite) {
         partner.sprite = sprite;
-        partner::save(file, &partner)?;
+        partner::save(&file, &partner)?;
     }
     Ok(())
 }
@@ -117,11 +129,8 @@ fn run_shell() -> Result<u8> {
     }
     let partner_file = partner::path()?;
     let hidden_file = partner::hidden_path()?;
-    match partner::load(&partner_file) {
-        None => {
-            select()?;
-        }
-        Some(partner) => refresh_picture(&partner_file, partner)?,
+    if partner::load(&partner_file).is_none() {
+        select()?;
     }
 
     let (cols, rows) = terminal::size()?;
@@ -171,7 +180,7 @@ fn play(
     resize_shell: impl Fn(u16, u16) -> Result<()>,
 ) -> Result<u8> {
     let mut overlay = Overlay::new(size.0, size.1, Colours::detect());
-    let mut pet = Pet::new(seed(), pet::placeholder());
+    let mut pet = Pet::new(Random::from_clock(), pet::placeholder());
     let mut partner = PartnerWatch::new(partner_file);
     let mut next_tick = Instant::now();
     let mut hidden = hidden_file.exists();
@@ -305,12 +314,6 @@ fn pty_size(rows: u16, cols: u16) -> PtySize {
         pixel_width: 0,
         pixel_height: 0,
     }
-}
-
-fn seed() -> u32 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(1, |d| d.subsec_nanos())
 }
 
 /// Hands every key straight to us; undone on drop, even after a panic.

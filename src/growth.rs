@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use crate::github::{self, GitHub};
 use crate::monsters::write_file;
 use crate::partner::{self, Partner};
-use crate::{Result, commits};
+use crate::{NO_PARTNER, Result, commits};
 
 const COMMIT_EXP: u64 = 10;
 pub const ISSUE_EXP: u64 = 100;
@@ -173,8 +173,7 @@ fn bar(done: u64, total: u64) -> String {
 
 /// Counts new work everywhere, then describes the partner.
 pub fn status() -> Result<String> {
-    let partner = partner::load(&partner::path()?)
-        .ok_or("아직 파트너가 없어요. 먼저 골라 주세요: termimon -select")?;
+    let partner = partner::load(&partner::path()?).ok_or(NO_PARTNER)?;
     let mut growth = reward(&partner, commit_deeds(&all_repos()))?;
     let github = match GitHub::from_env() {
         None => format!("연결 안 됨 ({}을 설정하면 이슈와 PR도 세요)", github::TOKEN),
@@ -189,6 +188,49 @@ pub fn status() -> Result<String> {
     let today = growth.earned_on(&day_of(now()));
     let summary = describe(&partner.name, growth.exp(&partner.key()), today);
     Ok(format!("{summary}\nGitHub  {github}"))
+}
+
+/// What a single deed came to.
+pub struct Earned {
+    exp: u64,
+    today: u64,
+    level: u32,
+    level_up: bool,
+}
+
+impl Earned {
+    pub fn describe(&self) -> String {
+        let mut text = format!("+{} EXP  (오늘 {}/{DAILY_LIMIT})", self.exp, self.today);
+        if self.level_up {
+            text += &format!("  레벨 업! Lv.{}", self.level);
+        }
+        text
+    }
+}
+
+/// Rewards a finished game, within the daily limit.
+pub fn reward_game(partner: &Partner, exp: u64) -> Result<Earned> {
+    let clock = SystemTime::now().duration_since(UNIX_EPOCH)?;
+    let game = Deed {
+        key: format!("game-{}", clock.as_nanos()),
+        time: clock.as_secs(),
+        exp,
+    };
+    let key = partner.key();
+    let mut before = 0;
+    let since = now().saturating_sub(HEAD_START);
+    let growth = update(&growth_file()?, since, |g| {
+        before = g.exp(&key);
+        // A game without points is not worth remembering.
+        g.reward(&key, (exp > 0).then_some(game));
+    })?;
+    let after = growth.exp(&key);
+    Ok(Earned {
+        exp: after - before,
+        today: growth.earned_on(&day_of(now())),
+        level: level(after),
+        level_up: level(after) > level(before),
+    })
 }
 
 /// Keeps rewarding the partner for new work, calling `announce` with what to

@@ -51,6 +51,19 @@ termimon -status
 
 토큰은 GitHub에만 보내고 저장하지 않습니다. 회사 저장소에 쓰려면 먼저 사내 정책을 확인하세요.
 
+### 게임
+
+```sh
+termimon -game
+```
+
+| 게임 | 경험치 |
+| --- | --- |
+| 뱀 | 먹이 하나에 2 |
+| 한글 타자, 영어 타자 (60초) | 맞힌 단어 하나에 2 |
+
+위의 하루 한도 300에 함께 들어갑니다.
+
 ### 펫 켜고 끄기
 
 ```sh
@@ -83,6 +96,9 @@ termimon은 셸을 가상 터미널(PTY) 안에서 실행하고, 출력을 그�
 | `src/commits.rs` | 로컬 저장소에서 내 커밋 찾기 |
 | `src/github.rs` | GitHub에서 해결한 이슈와 병합된 PR 찾기 |
 | `src/growth.rs` | 경험치, 레벨, 하루 한도 |
+| `src/games/` | 뱀, 타자 게임 |
+| `src/screen.rs` | 전체 화면을 쓰는 기능들의 공통 부분 |
+| `src/random.rs` | 난수 |
 | `src/partner.rs` | 고른 파트너와 펫 켜짐 여부 저장 |
 
 테스트는 `cargo test`로 실행합니다.
@@ -96,7 +112,7 @@ Linux, macOS, Windows 10 이상(Windows Terminal)이 목표입니다. Windows에
 - [x] 포켓몬 / 디지몬 선택 (`termimon -select`)
 - [x] 펫 켜고 끄기 (`termimon -pet on|off`)
 - [x] 커밋, 이슈, PR로 경험치 얻기
-- [ ] 게임으로 경험치 얻기
+- [x] 게임으로 경험치 얻기
 
 ## 데이터 출처
 
