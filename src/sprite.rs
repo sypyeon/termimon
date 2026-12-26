@@ -1,5 +1,6 @@
 //! Monster pictures: decoding, shrinking and painting with half-block characters.
 
+use std::collections::BTreeMap;
 use std::io::Write;
 
 use image::RgbaImage;
@@ -33,30 +34,45 @@ pub fn from_image(bytes: &[u8], max_side: u32) -> Result<Sprite> {
     let shrink = |side: u32| ((f64::from(side) / scale).round() as u32).max(1);
     let (out_width, out_height) = (shrink(width), shrink(height));
 
-    // Average several samples, ignoring the colour of transparent ones.
     let pixel = |x: u32, y: u32| {
-        let mut sum = [0u32; 3];
-        let mut alpha = 0u32;
-        for i in 0..SAMPLES * SAMPLES {
+        let samples = (0..SAMPLES * SAMPLES).filter_map(|i| {
             let source = |at: u32, sub: u32, from: u32, to: u32| {
                 (at * SAMPLES + sub) * from / (to * SAMPLES)
             };
             let sx = left + source(x, i % SAMPLES, width, out_width);
             let sy = top + source(y, i / SAMPLES, height, out_height);
-            let p = img.get_pixel(sx, sy);
-            let a = u32::from(p[3]);
-            alpha += a;
-            for c in 0..3 {
-                sum[c] += u32::from(p[c]) * a;
-            }
-        }
+            let [r, g, b, a] = img.get_pixel(sx, sy).0;
+            (a > 127).then_some([r, g, b])
+        });
+        let samples: Vec<_> = samples.collect();
         // Slightly below half, so thin tails and whiskers survive.
-        let visible = alpha >= SAMPLES * SAMPLES * 255 * 2 / 5;
-        visible.then(|| sum.map(|s| (s / alpha) as u8))
+        let visible = samples.len() as u32 >= SAMPLES * SAMPLES * 2 / 5;
+        visible.then(|| main_colour(&samples))
     };
     Ok((0..out_height)
         .map(|y| (0..out_width).map(|x| pixel(x, y)).collect())
         .collect())
+}
+
+/// The colour that covers most of an area. Averaging would look blurry.
+fn main_colour(samples: &[Rgb]) -> Rgb {
+    // Group similar shades, since drawings rarely repeat a colour exactly.
+    let mut groups = BTreeMap::<Rgb, Vec<Rgb>>::new();
+    for &rgb in samples {
+        groups.entry(rgb.map(|c| c / 32)).or_default().push(rgb);
+    }
+    // Dark outlines count half, or they would swallow small monsters.
+    let weight = |group: &Vec<Rgb>| {
+        let [r, g, b] = group[0].map(u32::from);
+        let dark = 3 * r + 6 * g + b < 600;
+        group.len() * if dark { 1 } else { 2 }
+    };
+    let main = groups.values().max_by_key(|g| weight(g));
+    let main = main.expect("an area has at least one sample");
+    [0, 1, 2].map(|c| {
+        let sum: usize = main.iter().map(|rgb| usize::from(rgb[c])).sum();
+        (sum / main.len()) as u8
+    })
 }
 
 /// Makes white that touches the border transparent, for pictures drawn on a
@@ -185,6 +201,37 @@ mod tests {
         let s = from_image(&png(&img), 16).unwrap();
         assert_eq!((s.len(), s[0].len()), (8, 16));
         assert!(s.iter().flatten().all(|p| *p == Some([200, 100, 50])));
+    }
+
+    #[test]
+    fn never_mixes_colours() {
+        let (red, blue) = ([220, 30, 30], [30, 30, 220]);
+        let img = RgbaImage::from_fn(50, 50, |x, y| {
+            let [r, g, b] = if (x / 7 + y / 5) % 2 == 0 { red } else { blue };
+            Rgba([r, g, b, 255])
+        });
+        let s = from_image(&png(&img), 16).unwrap();
+        assert!(
+            s.iter()
+                .flatten()
+                .flatten()
+                .all(|p| [red, blue].contains(p)),
+            "{s:?}"
+        );
+    }
+
+    #[test]
+    fn dark_outlines_do_not_swallow_the_body() {
+        // Each shrunken pixel is a little more outline than body.
+        let img = RgbaImage::from_fn(80, 80, |x, _| {
+            if x % 5 < 3 {
+                Rgba([10, 10, 10, 255])
+            } else {
+                Rgba([240, 200, 60, 255])
+            }
+        });
+        let s = from_image(&png(&img), 16).unwrap();
+        assert!(s.iter().flatten().all(|p| *p == Some([240, 200, 60])));
     }
 
     #[test]

@@ -20,7 +20,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use crossterm::terminal;
 use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 
-use monsters::Kind;
+use monsters::{Kind, Store};
 use overlay::Overlay;
 use partner::Partner;
 use pet::Pet;
@@ -98,6 +98,16 @@ fn select() -> Result<Option<Partner>> {
     Ok(chosen)
 }
 
+/// Redraws the saved picture, in case a newer version draws it better.
+fn refresh_picture(file: &Path, mut partner: Partner) -> Result<()> {
+    let picture = Store::new()?.saved_picture(partner.kind, partner.id);
+    if let Some(sprite) = picture.filter(|p| *p != partner.sprite) {
+        partner.sprite = sprite;
+        partner::save(file, &partner)?;
+    }
+    Ok(())
+}
+
 fn run_shell() -> Result<u8> {
     if std::env::var_os(MARKER).is_some() {
         return Err("이 터미널에서 이미 실행 중이에요 (끝내려면 exit)".into());
@@ -107,8 +117,11 @@ fn run_shell() -> Result<u8> {
     }
     let partner_file = partner::path()?;
     let hidden_file = partner::hidden_path()?;
-    if partner::load(&partner_file).is_none() {
-        select()?;
+    match partner::load(&partner_file) {
+        None => {
+            select()?;
+        }
+        Some(partner) => refresh_picture(&partner_file, partner)?,
     }
 
     let (cols, rows) = terminal::size()?;

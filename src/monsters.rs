@@ -95,11 +95,20 @@ impl Store {
     }
 
     pub fn picture(&self, monster: &Monster) -> Result<Sprite> {
-        let folder = self.folder.join(monster.kind.folder());
-        let file = folder.join(format!("{}.png", monster.id));
+        let file = self.picture_file(monster.kind, monster.id);
         self.cached(&file, &monster.image_url, None, |bytes| {
             sprite::from_image(bytes, sprite::MAX_SIDE)
         })
+    }
+
+    /// Like `picture`, but never downloads.
+    pub fn saved_picture(&self, kind: Kind, id: u32) -> Option<Sprite> {
+        let bytes = fs::read(self.picture_file(kind, id)).ok()?;
+        sprite::from_image(&bytes, sprite::MAX_SIDE).ok()
+    }
+
+    fn picture_file(&self, kind: Kind, id: u32) -> PathBuf {
+        self.folder.join(kind.folder()).join(format!("{id}.png"))
     }
 
     /// Reads the saved copy, or downloads one if it is missing, broken or

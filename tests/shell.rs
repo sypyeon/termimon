@@ -36,7 +36,7 @@ impl Home {
         let home = Home::new();
         std::fs::create_dir_all(home.partner().parent().unwrap()).unwrap();
         let row = "[[1,2,3],[1,2,3],[1,2,3],[1,2,3]]";
-        let partner = format!(r#"{{"kind":"Pokemon","id":1,"name":"x","sprite":[{row},{row}]}}"#);
+        let partner = format!(r#"{{"kind":"Pokemon","id":2,"name":"x","sprite":[{row},{row}]}}"#);
         std::fs::write(home.partner(), partner).unwrap();
         home
     }
@@ -391,4 +391,17 @@ fn status_needs_a_partner() {
     let mut s = Session::start(&home, &["-status"], &[]);
     s.wait_for("hint", |t| t.contains("termimon -select"));
     assert_eq!(s.exit_code(), 1);
+}
+
+#[test]
+fn an_outdated_saved_picture_is_redrawn_on_start() {
+    let home = Home::with_partner();
+    std::fs::copy(
+        home.cache().join("pokemon/1.png"),
+        home.cache().join("pokemon/2.png"),
+    )
+    .unwrap();
+    let mut s = Session::start(&home, &[], &[]);
+    s.wait_for("the eight pixels wide picture", |t| t.contains("▀▀▀▀▀▀▀▀"));
+    assert_eq!(saved_name(&home).as_deref(), Some("x"));
 }
