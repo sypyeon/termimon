@@ -21,6 +21,15 @@ termimon -select
 
 방향키로 고르고 Enter로 선택합니다. 글자를 입력하면 이름이나 번호로 검색하고, Tab으로 포켓몬과 디지몬을 오갑니다. 디지몬 이름은 영어입니다. termimon이 켜져 있으면 펫이 바로 바뀝니다.
 
+### 펫 켜고 끄기
+
+```sh
+termimon -pet off
+termimon -pet on
+```
+
+켜져 있는 termimon에 바로 반영되고, 다음에 실행할 때도 유지됩니다.
+
 ### 동작
 
 - vim, less 같은 전체 화면 프로그램을 쓰는 동안에는 숨습니다.
@@ -41,7 +50,7 @@ termimon은 셸을 가상 터미널(PTY) 안에서 실행하고, 출력을 그�
 | `src/sprite.rs` | 그림을 줄이고 터미널 문자로 표시 |
 | `src/monsters.rs` | 몬스터 목록과 그림 내려받기 |
 | `src/gallery.rs` | `-select` 선택 화면 |
-| `src/partner.rs` | 고른 파트너 저장 |
+| `src/partner.rs` | 고른 파트너와 펫 켜짐 여부 저장 |
 
 테스트는 `cargo test`로 실행합니다.
 
@@ -52,7 +61,7 @@ Linux, macOS, Windows 10 이상(Windows Terminal)이 목표입니다. Windows에
 ## 계획
 
 - [x] 포켓몬 / 디지몬 선택 (`termimon -select`)
-- [ ] 펫 켜고 끄기 (`termimon -pet on|off`)
+- [x] 펫 켜고 끄기 (`termimon -pet on|off`)
 - [ ] 게임과 커밋 기록으로 경험치, 친밀도 얻기
 
 ## 데이터 출처

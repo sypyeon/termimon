@@ -288,3 +288,43 @@ fn explains_unknown_options() {
     assert_eq!(out.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&out.stderr).contains("사용법"));
 }
+
+#[test]
+fn pet_can_be_turned_off_and_on_inside_the_shell() {
+    let home = Home::with_partner();
+    let mut s = Session::start(&home, &[], &[]);
+    s.wait_for("pet", |t| t.contains('$') && has_pet(t));
+    s.type_line(&format!("'{BIN}' -pet off"));
+    s.wait_for("pet to leave", |t| t.contains("펫을 껐어요") && !has_pet(t));
+    // Give it several ticks to wrongly come back.
+    std::thread::sleep(Duration::from_millis(800));
+    s.type_line("echo still-$((40+2))");
+    s.wait_for("shell", |t| t.contains("still-42"));
+    assert!(!has_pet(&s.screen.screen().contents()));
+    s.type_line(&format!("'{BIN}' -pet on"));
+    s.wait_for("pet to return", |t| t.contains("펫을 켰어요") && has_pet(t));
+}
+
+#[test]
+fn pet_stays_off_the_next_time() {
+    let home = Home::with_partner();
+    for _ in 0..2 {
+        // Turning it off twice is fine.
+        assert_eq!(Session::start(&home, &["-pet", "off"], &[]).exit_code(), 0);
+    }
+    let mut s = Session::start(&home, &[], &[]);
+    s.type_line("sleep 1; echo ready-$((40+2))");
+    s.wait_for("shell", |t| {
+        assert!(!has_pet(t), "{t}");
+        t.contains("ready-42")
+    });
+}
+
+#[test]
+fn pet_option_needs_on_or_off() {
+    for args in [&["-pet"][..], &["-pet", "maybe"]] {
+        let out = std::process::Command::new(BIN).args(args).output().unwrap();
+        assert_eq!(out.status.code(), Some(1));
+        assert!(String::from_utf8_lossy(&out.stderr).contains("-pet on|off"));
+    }
+}

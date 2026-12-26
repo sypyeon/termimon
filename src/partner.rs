@@ -1,6 +1,7 @@
 //! The chosen monster, saved so that starting up needs no network.
 
 use std::fs;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -18,8 +19,27 @@ pub struct Partner {
 }
 
 pub fn path() -> Result<PathBuf> {
-    let folder = dirs::data_dir().ok_or("홈 폴더를 찾을 수 없어요")?;
-    Ok(folder.join("termimon").join("partner.json"))
+    Ok(folder()?.join("partner.json"))
+}
+
+/// A file that exists while the pet is turned off.
+pub fn hidden_path() -> Result<PathBuf> {
+    Ok(folder()?.join("pet-off"))
+}
+
+pub fn set_hidden(file: &Path, hidden: bool) -> Result<()> {
+    if hidden {
+        return write_file(file, b"");
+    }
+    match fs::remove_file(file) {
+        Err(e) if e.kind() != ErrorKind::NotFound => Err(e.into()),
+        _ => Ok(()),
+    }
+}
+
+fn folder() -> Result<PathBuf> {
+    let data = dirs::data_dir().ok_or("홈 폴더를 찾을 수 없어요")?;
+    Ok(data.join("termimon"))
 }
 
 /// `None` when nothing has been chosen yet or the file is unusable.

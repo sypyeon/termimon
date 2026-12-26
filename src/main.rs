@@ -58,7 +58,20 @@ fn run() -> Result<u8> {
             }
             Ok(0)
         }
-        _ => Err("사용법: termimon [-select]".into()),
+        ["-pet" | "--pet", choice @ ("on" | "off")] => {
+            let hidden = choice == "off";
+            partner::set_hidden(&partner::hidden_path()?, hidden)?;
+            println!(
+                "{}",
+                if hidden {
+                    "펫을 껐어요. 다시 켜려면: termimon -pet on"
+                } else {
+                    "펫을 켰어요."
+                }
+            );
+            Ok(0)
+        }
+        _ => Err("사용법: termimon [-select | -pet on|off]".into()),
     }
 }
 
@@ -81,6 +94,7 @@ fn run_shell() -> Result<u8> {
         return Err(NOT_A_TERMINAL.into());
     }
     let partner_file = partner::path()?;
+    let hidden_file = partner::hidden_path()?;
     if partner::load(&partner_file).is_none() {
         select()?;
     }
@@ -112,22 +126,26 @@ fn run_shell() -> Result<u8> {
         let _ = events.send(Event::Exited(code));
     });
 
-    play(&inbox, (rows, cols), &partner_file, |rows, cols| {
-        Ok(pty.master.resize(pty_size(rows, cols))?)
-    })
+    play(
+        &inbox,
+        (rows, cols),
+        (&partner_file, &hidden_file),
+        |rows, cols| Ok(pty.master.resize(pty_size(rows, cols))?),
+    )
 }
 
 /// The main loop: shows shell output and moves the pet until the shell exits.
 fn play(
     inbox: &Receiver<Event>,
     mut size: (u16, u16),
-    partner_file: &Path,
+    (partner_file, hidden_file): (&Path, &Path),
     resize_shell: impl Fn(u16, u16) -> Result<()>,
 ) -> Result<u8> {
     let mut overlay = Overlay::new(size.0, size.1, Colours::detect());
     let mut pet = Pet::new(seed(), pet::placeholder());
     let mut partner = PartnerWatch::new(partner_file);
     let mut next_tick = Instant::now();
+    let mut hidden = hidden_file.exists();
     let mut exit_code = None;
 
     loop {
@@ -159,6 +177,7 @@ fn play(
             if let Some(chosen) = partner.changed() {
                 pet.set_picture(chosen.sprite);
             }
+            hidden = hidden_file.exists();
             pet.tick(size.1);
             let (cols, rows) = terminal::size()?;
             if (rows, cols) != size {
@@ -168,7 +187,7 @@ fn play(
             }
         }
         match pet.position(size.1) {
-            Some(at) if exit_code.is_none() => overlay.draw(&pet.sprite(), at, &mut out),
+            Some(at) if exit_code.is_none() && !hidden => overlay.draw(&pet.sprite(), at, &mut out),
             _ => overlay.erase(&mut out),
         }
         show(&out)?;
