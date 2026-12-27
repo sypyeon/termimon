@@ -14,6 +14,7 @@ mod pet;
 mod random;
 mod scanner;
 mod screen;
+mod settings;
 mod sprite;
 
 use std::io::{self, IsTerminal, Read, Write};
@@ -34,6 +35,7 @@ use overlay::Overlay;
 use partner::Partner;
 use pet::Pet;
 use random::Random;
+use settings::{Page, Place, Settings, Size};
 use sprite::Colours;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
@@ -46,7 +48,7 @@ const DRAIN: Duration = Duration::from_millis(50);
 /// Set for the shell inside, so termimon can tell it is already running.
 const MARKER: &str = "TERMIMON";
 
-const NO_PARTNER: &str = "아직 파트너가 없어요. 먼저 골라 주세요: termimon -select";
+const NO_PARTNER: &str = "아직 파트너가 없어요. 먼저 골라 주세요: termimon --settings";
 const NOT_A_TERMINAL: &str = "터미널에서 실행해 주세요";
 
 enum Event {
@@ -71,41 +73,78 @@ fn run() -> Result<u8> {
     let _ = refresh_picture();
     let options: Vec<_> = std::env::args().skip(1).collect();
     match options.iter().map(String::as_str).collect::<Vec<_>>()[..] {
-        [] => run_shell(),
+        [] => start(),
+        ["-settings" | "--settings"] => change_settings(),
         ["-select" | "--select"] => Ok(report(select()?)),
-        ["-dex" | "--dex"] => {
-            let current = current_kind()?;
-            Ok(report(pick(Gallery::dex(current, growth::levels()?))?))
-        }
+        ["-dex" | "--dex"] => Ok(report(dex()?)),
         ["-pet" | "--pet", choice @ ("on" | "off")] => {
-            let hidden = choice == "off";
-            partner::set_hidden(&partner::hidden_path()?, hidden)?;
+            let visible = choice == "on";
+            settings::apply(Settings {
+                visible,
+                ..settings::load()
+            })?;
             println!(
                 "{}",
-                if hidden {
-                    "펫을 껐어요. 다시 켜려면: termimon -pet on"
-                } else {
+                if visible {
                     "펫을 켰어요."
+                } else {
+                    "펫을 껐어요. 다시 켜려면: termimon -pet on"
                 }
             );
             Ok(0)
         }
         ["-desktop" | "--desktop"] => {
-            let partner_file = partner::path()?;
-            if partner::load(&partner_file).is_none() {
-                select()?;
-            }
-            desktop::run(&partner_file, &partner::hidden_path()?)
+            settings::apply(Settings {
+                place: Place::Desktop,
+                visible: true,
+                ..settings::load()
+            })?;
+            start()
         }
+        ["--desktop-pet"] => desktop::run(&partner::path()?),
         ["-game" | "--game"] => games::run().map(|()| 0),
         ["-status" | "--status"] => {
             println!("{}", growth::status()?);
             Ok(0)
         }
         _ => Err(
-            "사용법: termimon [-desktop | -select | -dex | -game | -status | -pet on|off]".into(),
+            "사용법: termimon [--settings | -select | -dex | -game | -status | -pet on|off]".into(),
         ),
     }
+}
+
+/// Brings the pet out wherever the settings say.
+fn start() -> Result<u8> {
+    let settings = settings::load();
+    // Nothing more to start here, so the user must want something else.
+    if settings.place == Place::Terminal && std::env::var_os(MARKER).is_some() {
+        return change_settings();
+    }
+    if partner::load(&partner::path()?).is_none() {
+        select()?;
+    }
+    if settings.place == Place::Terminal {
+        return run_shell();
+    }
+    desktop::start().map_err(|e| format!("{e}\n터미널에 나오게 하려면: termimon --settings"))?;
+    println!(
+        "{}",
+        if settings.visible {
+            "데스크톱에 나왔어요. 바꾸려면: termimon --settings"
+        } else {
+            "펫을 숨겨 두었어요. 보이게 하려면: termimon --settings"
+        }
+    );
+    Ok(0)
+}
+
+fn change_settings() -> Result<u8> {
+    settings::run(|page| match page {
+        Page::Partner => select().map(drop),
+        Page::Dex => dex().map(drop),
+        Page::Games => games::run(),
+    })?;
+    Ok(0)
 }
 
 fn report(chosen: Option<Partner>) -> u8 {
@@ -119,6 +158,11 @@ fn report(chosen: Option<Partner>) -> u8 {
 /// Lets the user pick any monster as partner.
 fn select() -> Result<Option<Partner>> {
     pick(Gallery::new(current_kind()?))
+}
+
+/// Lets the user pick a partner raised before.
+fn dex() -> Result<Option<Partner>> {
+    pick(Gallery::dex(current_kind()?, growth::levels()?))
 }
 
 /// Lets the user pick a partner from a gallery and saves it.
@@ -141,7 +185,7 @@ fn refresh_picture() -> Result<()> {
     let Some(mut partner) = partner::load(&file) else {
         return Ok(());
     };
-    let picture = Store::new()?.saved_picture(partner.kind, partner.id);
+    let picture = Store::new()?.saved_picture(partner.kind, partner.id, sprite::MAX_SIDE);
     if let Some(sprite) = picture.filter(|p| *p != partner.sprite) {
         partner.sprite = sprite;
         partner::save(&file, &partner)?;
@@ -150,17 +194,10 @@ fn refresh_picture() -> Result<()> {
 }
 
 fn run_shell() -> Result<u8> {
-    if std::env::var_os(MARKER).is_some() {
-        return Err("이 터미널에서 이미 실행 중이에요 (끝내려면 exit)".into());
-    }
     if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
         return Err(NOT_A_TERMINAL.into());
     }
     let partner_file = partner::path()?;
-    let hidden_file = partner::hidden_path()?;
-    if partner::load(&partner_file).is_none() {
-        select()?;
-    }
 
     let (cols, rows) = terminal::size()?;
     let pty = native_pty_system().openpty(pty_size(rows, cols))?;
@@ -204,7 +241,7 @@ fn run_shell() -> Result<u8> {
         &inbox,
         (rows, cols),
         support,
-        (&partner_file, &hidden_file),
+        &partner_file,
         |rows, cols| Ok(pty.master.resize(pty_size(rows, cols))?),
     )
 }
@@ -214,7 +251,7 @@ fn play(
     inbox: &Receiver<Event>,
     mut size: (u16, u16),
     mut support: Support,
-    (partner_file, hidden_file): (&Path, &Path),
+    partner_file: &Path,
     resize_shell: impl Fn(u16, u16) -> Result<()>,
 ) -> Result<u8> {
     let mut overlay = Overlay::new(size.0, size.1, Colours::detect());
@@ -223,7 +260,7 @@ fn play(
     let mut partner = None;
     support.cell = support.cell.or_else(cell_size);
     let mut next_tick = Instant::now();
-    let mut hidden = hidden_file.exists();
+    let mut settings = settings::load();
     let mut message: Option<(String, u32)> = None;
     let mut exit_code = None;
 
@@ -254,11 +291,13 @@ fn play(
 
         if Instant::now() >= next_tick {
             next_tick = Instant::now() + TICK;
-            if let Some(chosen) = watch.changed() {
-                pet.set_frames(frames(&chosen, support));
-                partner = Some(chosen);
+            let before = std::mem::replace(&mut settings, settings::load());
+            let chosen = watch.changed();
+            let changed = chosen.is_some() || settings.size != before.size;
+            partner = chosen.or(partner);
+            if let Some(partner) = partner.as_ref().filter(|_| changed) {
+                pet.set_frames(frames(partner, settings.size, support));
             }
-            hidden = hidden_file.exists();
             pet.tick(size.1);
             message = message.and_then(|(text, left)| Some((text, left.checked_sub(1)?)));
             let (cols, rows) = terminal::size()?;
@@ -272,12 +311,13 @@ fn play(
                     && let Some(partner) = &partner
                 {
                     support.cell = cell;
-                    pet.set_frames(frames(partner, support));
+                    pet.set_frames(frames(partner, settings.size, support));
                 }
             }
         }
+        let here = settings.visible && settings.place == Place::Terminal;
         match pet.position(size.1) {
-            Some(at) if exit_code.is_none() && !hidden => {
+            Some(at) if exit_code.is_none() && here => {
                 let label = message.as_ref().map(|(text, _)| text.as_str());
                 overlay.draw(pet.look(), at, label, &mut out);
             }
@@ -288,15 +328,19 @@ fn play(
 }
 
 /// Shows the original picture if possible, and text blocks otherwise.
-fn frames(partner: &Partner, support: Support) -> Frames {
+fn frames(partner: &Partner, size: Size, support: Support) -> Frames {
+    let (rows, cols) = size.cells();
+    let store = Store::new().ok();
     let images = || {
         support.protocol?;
-        let original = Store::new()
-            .ok()?
-            .saved_original(partner.kind, partner.id)?;
-        Frames::images(&original, support)
+        let original = store.as_ref()?.saved_original(partner.kind, partner.id)?;
+        Frames::images(&original, (rows, cols), support)
     };
-    images().unwrap_or_else(|| Frames::text(partner.sprite.clone()))
+    let blocks = || {
+        let store = store.as_ref()?;
+        store.saved_picture(partner.kind, partner.id, cols)
+    };
+    images().unwrap_or_else(|| Frames::text(blocks().unwrap_or_else(|| partner.sprite.clone())))
 }
 
 /// Height and width of a cell in pixels, if the system knows.

@@ -9,8 +9,6 @@ use crate::graphics::{Canvas, Support};
 use crate::random::Random;
 use crate::sprite::{self, Sprite};
 
-/// Largest height and width of a monster in cells.
-const SPACE: (u32, u32) = (8, 16);
 /// Usual height and width of a cell, for terminals that do not tell.
 const USUAL_CELL: (u32, u32) = (20, 10);
 
@@ -54,11 +52,12 @@ impl Frames {
         }
     }
 
-    /// `None` if the terminal cannot show pictures.
-    pub fn images(facing_left: &RgbaImage, support: Support) -> Option<Self> {
+    /// Pictures of at most this height and width in cells. `None` if the
+    /// terminal cannot show them.
+    pub fn images(facing_left: &RgbaImage, space: (u32, u32), support: Support) -> Option<Self> {
         let protocol = support.protocol?;
         let cell = support.cell.unwrap_or(USUAL_CELL);
-        let left = fill(facing_left, (SPACE.1 * cell.1, SPACE.0 * cell.0));
+        let left = fill(facing_left, (space.1 * cell.1, space.0 * cell.0));
         let right = imageops::flip_horizontal(&left);
         // Other programs number their pictures too, usually from 1.
         let mut id = 1_000_000 + Random::from_clock().below(1_000_000_000) as u32;
@@ -139,12 +138,12 @@ mod tests {
     #[test]
     fn every_frame_is_a_different_picture_of_the_same_size() {
         let picture = RgbaImage::from_fn(40, 40, |x, _| Rgba([x as u8, 9, 9, 255]));
-        assert!(Frames::images(&picture, Support::default()).is_none());
+        assert!(Frames::images(&picture, (8, 16), Support::default()).is_none());
         let support = Support {
             protocol: Some(Protocol::Kitty),
             cell: None,
         };
-        let images = Frames::images(&picture, support).unwrap();
+        let images = Frames::images(&picture, (8, 16), support).unwrap();
         let text = Frames::text(vec![vec![Some([1, 2, 3]), None]; 3]);
         for f in [images, text] {
             let all = [

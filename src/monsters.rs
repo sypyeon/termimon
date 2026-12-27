@@ -114,9 +114,9 @@ impl Store {
     }
 
     /// Like `picture`, but never downloads.
-    pub fn saved_picture(&self, kind: Kind, id: u32) -> Option<Sprite> {
+    pub fn saved_picture(&self, kind: Kind, id: u32, max_side: u32) -> Option<Sprite> {
         let bytes = fs::read(self.picture_file(kind, id)).ok()?;
-        sprite::from_image(&bytes, sprite::MAX_SIDE).ok()
+        sprite::from_image(&bytes, max_side).ok()
     }
 
     /// The original picture in full size, if it was downloaded before.

@@ -1,0 +1,377 @@
+//! Where and how the pet appears, and the screen to change that.
+
+use std::fs;
+use std::io::{self, IsTerminal};
+use std::path::PathBuf;
+
+use crossterm::event::KeyCode;
+use serde::{Deserialize, Serialize};
+use unicode_width::UnicodeWidthStr;
+
+use crate::monsters::write_file;
+use crate::partner::{self, Partner};
+use crate::screen::{FullScreen, ask, draw_partner, text};
+use crate::sprite::push;
+use crate::{MARKER, NOT_A_TERMINAL, Result, desktop, growth};
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub enum Place {
+    #[default]
+    Terminal,
+    Desktop,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub enum Size {
+    Small,
+    #[default]
+    Medium,
+    Large,
+}
+
+impl Size {
+    /// Largest height and width in a terminal, in cells.
+    pub fn cells(self) -> (u32, u32) {
+        match self {
+            Size::Small => (5, 10),
+            Size::Medium => (8, 16),
+            Size::Large => (12, 24),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    pub place: Place,
+    pub size: Size,
+    pub visible: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            place: Place::default(),
+            size: Size::default(),
+            visible: true,
+        }
+    }
+}
+
+/// The saved settings, or the usual ones if there are none.
+pub fn load() -> Settings {
+    let read = || -> Result<Settings> { Ok(serde_json::from_slice(&fs::read(path()?)?)?) };
+    let mut settings = read().unwrap_or_else(|_| Settings {
+        // How earlier versions remembered `termimon -pet off`.
+        visible: !partner::folder().is_ok_and(|f| f.join("pet-off").exists()),
+        ..Settings::default()
+    });
+    if !desktop::AVAILABLE {
+        settings.place = Place::Terminal;
+    }
+    settings
+}
+
+pub fn save(settings: &Settings) -> Result<()> {
+    write_file(&path()?, &serde_json::to_vec(settings)?)
+}
+
+fn path() -> Result<PathBuf> {
+    Ok(partner::folder()?.join("settings.json"))
+}
+
+/// Saves new settings and brings the pet out on the desktop if they say so.
+/// Keeps the old ones if that is impossible.
+pub fn apply(new: Settings) -> Result<()> {
+    let old = load();
+    save(&new)?;
+    if new.place == Place::Desktop && new.visible {
+        desktop::start().or_else(|e| {
+            save(&old)?;
+            Err(e)
+        })?;
+    }
+    Ok(())
+}
+
+/// Something else to open from the settings.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Page {
+    Partner,
+    Dex,
+    Games,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Row {
+    Place,
+    Size,
+    Visible,
+    Open(Page),
+}
+
+impl Row {
+    fn all() -> Vec<Row> {
+        let mut rows = vec![
+            Row::Size,
+            Row::Visible,
+            Row::Open(Page::Partner),
+            Row::Open(Page::Dex),
+            Row::Open(Page::Games),
+        ];
+        if desktop::AVAILABLE {
+            rows.insert(0, Row::Place);
+        }
+        rows
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Row::Place => "나오는 곳",
+            Row::Size => "크기",
+            Row::Visible => "펫",
+            Row::Open(Page::Partner) => "파트너 바꾸기",
+            Row::Open(Page::Dex) => "도감",
+            Row::Open(Page::Games) => "게임하기",
+        }
+    }
+
+    /// Names of the choices, and what the settings become with each.
+    fn choices(self, now: Settings) -> Vec<(&'static str, Settings)> {
+        let place = |place| Settings { place, ..now };
+        let size = |size| Settings { size, ..now };
+        let visible = |visible| Settings { visible, ..now };
+        match self {
+            Row::Place => vec![
+                ("터미널", place(Place::Terminal)),
+                ("데스크톱", place(Place::Desktop)),
+            ],
+            Row::Size => vec![
+                ("작게", size(Size::Small)),
+                ("보통", size(Size::Medium)),
+                ("크게", size(Size::Large)),
+            ],
+            Row::Visible => vec![("보이기", visible(true)), ("숨기기", visible(false))],
+            Row::Open(_) => vec![],
+        }
+    }
+}
+
+struct Menu {
+    rows: Vec<Row>,
+    selected: usize,
+    settings: Settings,
+    /// What came of the last change.
+    message: String,
+}
+
+#[derive(Debug, PartialEq)]
+enum Request {
+    Apply(Settings),
+    Open(Page),
+    Close,
+}
+
+impl Menu {
+    fn new(settings: Settings) -> Self {
+        Menu {
+            rows: Row::all(),
+            selected: 0,
+            settings,
+            message: String::new(),
+        }
+    }
+
+    fn key(&mut self, key: KeyCode) -> Option<Request> {
+        let row = self.rows[self.selected];
+        let choices = row.choices(self.settings);
+        let current = choices.iter().position(|c| c.1 == self.settings);
+        let last = choices.len().saturating_sub(1);
+        let wanted = match (key, current) {
+            (KeyCode::Up, _) => {
+                self.selected = self.selected.saturating_sub(1);
+                return None;
+            }
+            (KeyCode::Down, _) => {
+                self.selected = (self.selected + 1).min(self.rows.len() - 1);
+                return None;
+            }
+            (KeyCode::Esc | KeyCode::Char('q'), _) => return Some(Request::Close),
+            (KeyCode::Left, Some(i)) => i.saturating_sub(1),
+            (KeyCode::Right, Some(i)) => (i + 1).min(last),
+            // Around and around.
+            (KeyCode::Enter | KeyCode::Char(' '), Some(i)) => (i + 1) % choices.len(),
+            (KeyCode::Enter | KeyCode::Char(' ') | KeyCode::Right, None) => {
+                return match row {
+                    Row::Open(page) => Some(Request::Open(page)),
+                    _ => None,
+                };
+            }
+            _ => return None,
+        };
+        (Some(wanted) != current).then(|| Request::Apply(choices[wanted].1))
+    }
+
+    fn draw(&self, partner: Option<&Partner>, size: (u16, u16), out: &mut Vec<u8>) {
+        const LEFT: u16 = 2;
+        const LABEL_WIDTH: usize = 12;
+        let width = size.1.saturating_sub(LEFT);
+        let needed = self.rows.len() as u16 + 7;
+        let mut row = partner.map_or(0, |p| draw_partner(p, needed, size, out));
+        if let Some(brief) = partner.and_then(|p| growth::brief(p).ok()) {
+            text(out, (row, LEFT), &brief.join("  ·  "), width);
+            row += 2;
+        }
+        for (i, item) in self.rows.iter().enumerate() {
+            let selected = i == self.selected;
+            if matches!(item, Row::Open(_)) && !matches!(self.rows[i - 1], Row::Open(_)) {
+                row += 1;
+            }
+            let label = item.label();
+            let gap = " ".repeat(LABEL_WIDTH.saturating_sub(label.width()));
+            let mut line = format!("{} {label}{gap}", if selected { "▶" } else { " " });
+            if selected {
+                push(out, format_args!("\x1b[1m"));
+            }
+            text(out, (row, LEFT), &line, width);
+            push(out, format_args!("\x1b[m"));
+            for (name, settings) in item.choices(self.settings) {
+                let column = LEFT + line.width() as u16;
+                let choice = format!(" {name} ");
+                let style = if settings == self.settings { "7" } else { "2" };
+                push(out, format_args!("\x1b[{style}m"));
+                text(out, (row, column), &choice, size.1.saturating_sub(column));
+                push(out, format_args!("\x1b[m"));
+                line += &choice;
+                line.push(' ');
+            }
+            row += 1;
+        }
+        text(out, (row + 1, LEFT), &self.message, width);
+        let help = "↑↓ 이동  ←→ 바꾸기  Enter 열기  Esc 닫기";
+        text(out, (row + 2, LEFT), help, width);
+    }
+}
+
+/// What to tell the user after a change.
+fn outcome(new: Settings, inside: bool) -> &'static str {
+    match new {
+        Settings { visible: false, .. } => "펫을 숨겼어요.",
+        Settings {
+            place: Place::Desktop,
+            ..
+        } => "데스크톱에 나왔어요.",
+        _ if inside => "이 터미널에 나왔어요.",
+        _ => "termimon을 실행하면 터미널에 나와요.",
+    }
+}
+
+/// Shows the settings until the user leaves. `open` shows another page.
+pub fn run(open: impl Fn(Page) -> Result<()>) -> Result<()> {
+    if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
+        return Err(NOT_A_TERMINAL.into());
+    }
+    let inside = std::env::var_os(MARKER).is_some();
+    let mut menu = Menu::new(load());
+    loop {
+        let page = {
+            let _screen = FullScreen::enter()?;
+            let partner = partner::load(&partner::path()?);
+            loop {
+                let key = ask(|size, out| menu.draw(partner.as_ref(), size, out))?;
+                // They may have changed elsewhere meanwhile.
+                menu.settings = load();
+                match menu.key(key) {
+                    None => {}
+                    Some(Request::Close) => return Ok(()),
+                    Some(Request::Open(page)) => break page,
+                    Some(Request::Apply(new)) => {
+                        menu.message = match apply(new) {
+                            Ok(()) => outcome(new, inside).to_owned(),
+                            Err(e) => e.to_string(),
+                        };
+                        menu.settings = load();
+                    }
+                }
+            }
+        };
+        menu.message = match open(page) {
+            Ok(()) => String::new(),
+            Err(e) => e.to_string(),
+        };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn menu(row: Row) -> Menu {
+        let mut menu = Menu::new(Settings::default());
+        menu.rows = vec![
+            Row::Place,
+            Row::Size,
+            Row::Visible,
+            Row::Open(Page::Partner),
+        ];
+        menu.selected = menu.rows.iter().position(|r| *r == row).unwrap();
+        menu
+    }
+
+    fn sizes(size: Size) -> Option<Request> {
+        let settings = Settings {
+            size,
+            ..Settings::default()
+        };
+        Some(Request::Apply(settings))
+    }
+
+    #[test]
+    fn arrows_change_the_selected_setting_only() {
+        let mut m = menu(Row::Size);
+        assert_eq!(m.key(KeyCode::Left), sizes(Size::Small));
+        assert_eq!(m.key(KeyCode::Right), sizes(Size::Large));
+        m.settings.size = Size::Large;
+        assert_eq!(m.key(KeyCode::Right), None, "already the last one");
+        assert_eq!(m.key(KeyCode::Enter), sizes(Size::Small), "starts over");
+    }
+
+    #[test]
+    fn moves_between_rows_and_stops_at_the_ends() {
+        let mut m = menu(Row::Place);
+        m.key(KeyCode::Up);
+        assert_eq!(m.selected, 0);
+        for _ in 0..9 {
+            m.key(KeyCode::Down);
+        }
+        assert_eq!(m.key(KeyCode::Left), None);
+        assert_eq!(m.key(KeyCode::Enter), Some(Request::Open(Page::Partner)));
+        assert_eq!(m.key(KeyCode::Esc), Some(Request::Close));
+    }
+
+    #[test]
+    fn exactly_one_choice_is_current_in_every_state() {
+        for place in [Place::Terminal, Place::Desktop] {
+            for size in [Size::Small, Size::Medium, Size::Large] {
+                for visible in [true, false] {
+                    let now = Settings {
+                        place,
+                        size,
+                        visible,
+                    };
+                    for row in [Row::Place, Row::Size, Row::Visible] {
+                        let choices = row.choices(now);
+                        assert_eq!(choices.iter().filter(|c| c.1 == now).count(), 1);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn missing_fields_get_usual_values() {
+        let settings: Settings = serde_json::from_str(r#"{"size":"Small"}"#).unwrap();
+        assert!(settings.visible && settings.size == Size::Small);
+        assert_eq!(settings.place, Place::Terminal);
+    }
+}

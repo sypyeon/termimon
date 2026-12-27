@@ -202,11 +202,12 @@ fn background_job_does_not_block_exit() {
 }
 
 #[test]
-fn refuses_to_run_inside_itself() {
+fn running_it_inside_itself_opens_the_settings() {
     let home = Home::with_partner();
     let mut s = Session::start(&home, &[], &[("TERMIMON", "1")]);
-    s.wait_for("message", |t| t.contains("이미 실행 중"));
-    assert_eq!(s.exit_code(), 1);
+    s.wait_for("settings", |t| t.contains("크기") && t.contains("도감"));
+    write!(s.keyboard, "\x1b").unwrap();
+    assert_eq!(s.exit_code(), 0);
 }
 
 #[test]
@@ -390,7 +391,7 @@ fn committing_while_running_rewards_the_pet() {
 fn status_needs_a_partner() {
     let home = Home::new();
     let mut s = Session::start(&home, &["-status"], &[]);
-    s.wait_for("hint", |t| t.contains("termimon -select"));
+    s.wait_for("hint", |t| t.contains("termimon --settings"));
     assert_eq!(s.exit_code(), 1);
 }
 
@@ -494,4 +495,35 @@ fn dex_lists_raised_monsters_and_brings_one_back() {
     s.type_line("");
     s.wait_for("confirmation", |t| t.contains("피카츄 선택 완료"));
     assert_eq!(saved_name(&home).as_deref(), Some("피카츄"));
+}
+
+#[test]
+fn settings_change_a_running_pet() {
+    let home = Home::with_partner();
+    let mut shell = Session::start(&home, &[], &[]);
+    shell.wait_for("pet", has_pet);
+    let mut settings = Session::start(&home, &["--settings"], &[]);
+    settings.wait_for("settings", |t| t.contains("보이기") && t.contains("Lv."));
+    // Past the place, which only some systems offer, to showing or hiding.
+    let rows = if cfg!(target_os = "linux") { 2 } else { 1 };
+    write!(settings.keyboard, "{}", "\x1b[B".repeat(rows)).unwrap();
+    write!(settings.keyboard, "\x1b[C").unwrap();
+    settings.wait_for("outcome", |t| t.contains("펫을 숨겼어요"));
+    shell.wait_for("no pet", |t| !has_pet(t));
+    write!(settings.keyboard, "\x1b[D").unwrap();
+    shell.wait_for("pet again", has_pet);
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn stays_in_the_terminal_without_a_desktop() {
+    let home = Home::with_partner();
+    let mut s = Session::start(&home, &["--settings"], &[("DISPLAY", "")]);
+    s.wait_for("settings", |t| t.contains("나오는 곳"));
+    write!(s.keyboard, "\x1b[C").unwrap();
+    s.wait_for("reason", |t| t.contains("화면에 연결할 수 없어요"));
+    write!(s.keyboard, "\x1b").unwrap();
+    assert_eq!(s.exit_code(), 0);
+    let mut shell = Session::start(&home, &[], &[("DISPLAY", "")]);
+    shell.wait_for("pet", has_pet);
 }

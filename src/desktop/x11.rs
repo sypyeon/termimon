@@ -5,7 +5,7 @@
 
 use std::io::ErrorKind;
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -26,6 +26,7 @@ use super::walker::{Area, Walker};
 use crate::monsters::Store;
 use crate::partner::Partner;
 use crate::random::Random;
+use crate::settings::{self, Place, Settings, Size};
 use crate::{NO_PARTNER, PartnerWatch, Result, growth, look};
 
 const TICK: Duration = Duration::from_millis(33);
@@ -39,10 +40,11 @@ const RIGHT_BUTTON: u8 = 3;
 /// Moving the pointer less than this is still a click.
 const CLICK_SLACK: i32 = 4;
 
-const MENU: [(&str, Action); 4] = [
+const MENU: [(&str, Action); 5] = [
     ("파트너 바꾸기", Action::Open("-select")),
     ("도감", Action::Open("-dex")),
     ("게임하기", Action::Open("-game")),
+    ("설정", Action::Open("--settings")),
     ("끝내기", Action::Quit),
 ];
 
@@ -60,7 +62,7 @@ enum News {
     Animation(String, Animation),
 }
 
-pub fn run(partner_file: &Path, hidden_file: &Path) -> Result<u8> {
+pub fn run(partner_file: &Path) -> Result<u8> {
     let (conn, screen) = x11rb::connect(None)
         .map_err(|e| format!("화면에 연결할 수 없어요. 데스크톱에서 실행해 주세요 ({e})"))?;
     let screen = conn.setup().roots[screen].clone();
@@ -75,11 +77,12 @@ pub fn run(partner_file: &Path, hidden_file: &Path) -> Result<u8> {
     // As in the terminal, `termimon -status` reports any problem with this.
     thread::spawn(move || growth::watch(|m| announcements.send(News::Announce(m)).is_ok()));
 
-    let mut desktop = Desktop::new(&conn, &screen, partner, sender)?;
-    println!(
-        "{} 등장! 끌어서 옮기고, 클릭하면 레벨을 보여 줘요. 오른쪽 클릭하면 메뉴가 나와요.",
-        desktop.partner.name
-    );
+    let Some(mut desktop) = Desktop::new(&conn, &screen, partner, sender)? else {
+        println!("already out");
+        return Ok(0);
+    };
+    // `background::start` waits for this.
+    println!("ready");
     for ticks in 0u32.. {
         let started = Instant::now();
         while let Some(event) = conn.poll_for_event()? {
@@ -89,7 +92,11 @@ pub fn run(partner_file: &Path, hidden_file: &Path) -> Result<u8> {
         }
         desktop.listen(&news)?;
         if ticks % CHECK == 0 {
-            desktop.check(watch.changed(), hidden_file.exists())?;
+            let settings = settings::load();
+            if settings.place != Place::Desktop {
+                return Ok(0);
+            }
+            desktop.check(watch.changed(), settings)?;
         }
         desktop.animate()?;
         conn.flush()?;
@@ -120,7 +127,7 @@ struct Desktop<'a> {
     /// The menu line under the pointer.
     pointed: Option<usize>,
     hold: Option<Hold>,
-    hidden: bool,
+    settings: Settings,
 }
 
 /// The pointer holding the pet.
@@ -132,18 +139,22 @@ struct Hold {
 }
 
 impl<'a> Desktop<'a> {
+    /// `None` if there already is a pet on this desktop.
     fn new(
         conn: &'a RustConnection,
         screen: &'a Screen,
         partner: Partner,
         sender: Sender<News>,
-    ) -> Result<Self> {
+    ) -> Result<Option<Self>> {
+        let settings = settings::load();
         let area = walking_area(conn, screen.root)?;
         let animation = Animation::still(original(&partner));
-        let costume = Costume::new(conn, screen.root, &animation, area)?;
+        let costume = Costume::new(conn, screen.root, &animation, settings.size, area)?;
         let click = EventMask::BUTTON_PRESS | EventMask::BUTTON_RELEASE;
         let pet = Card::new(conn, screen, "termimon", click | EventMask::BUTTON_MOTION)?;
-        claim_desktop(conn, pet.window)?;
+        if !claim_desktop(conn, pet.window)? {
+            return Ok(None);
+        }
         let bubble = Card::new(conn, screen, "termimon bubble", EventMask::NO_EVENT)?;
         // Clicks go through the bubble to whatever it covers.
         let (set, input) = (shape::SO::SET, shape::SK::INPUT);
@@ -174,10 +185,10 @@ impl<'a> Desktop<'a> {
             menu_until: Instant::now(),
             pointed: None,
             hold: None,
-            hidden: false,
+            settings,
         };
         desktop.fetch_animation();
-        Ok(desktop)
+        Ok(Some(desktop))
     }
 
     fn handle(&mut self, event: &Event) -> Result<Option<Action>> {
@@ -254,9 +265,10 @@ impl<'a> Desktop<'a> {
     }
 
     /// Follows changes made outside this program.
-    fn check(&mut self, new_partner: Option<Partner>, hidden: bool) -> Result<()> {
+    fn check(&mut self, new_partner: Option<Partner>, new: Settings) -> Result<()> {
         let area = walking_area(self.conn, self.screen.root)?;
-        let resized = area != self.area;
+        let old = std::mem::replace(&mut self.settings, new);
+        let resized = area != self.area || new.size != old.size;
         self.area = area;
         self.walker.set_area(area);
         let changed = new_partner.filter(|p| p.key() != self.partner.key());
@@ -269,8 +281,7 @@ impl<'a> Desktop<'a> {
         } else if resized {
             self.dress()?;
         }
-        if hidden != self.hidden {
-            self.hidden = hidden;
+        if new.visible != old.visible {
             self.worn = None;
             self.pet.hide(self.conn)?;
             self.bubble.hide(self.conn)?;
@@ -293,7 +304,7 @@ impl<'a> Desktop<'a> {
         if self.bubble.shown && now >= self.bubble_until {
             self.bubble.hide(self.conn)?;
         }
-        if self.hidden {
+        if !self.settings.visible {
             return Ok(());
         }
         let left = self.walker.facing_left();
@@ -315,7 +326,8 @@ impl<'a> Desktop<'a> {
     /// Rebuilds the pictures after the animation or the screen changed.
     fn dress(&mut self) -> Result<()> {
         self.costume.discard(self.conn)?;
-        self.costume = Costume::new(self.conn, self.screen.root, &self.animation, self.area)?;
+        let (size, area) = (self.settings.size, self.area);
+        self.costume = Costume::new(self.conn, self.screen.root, &self.animation, size, area)?;
         self.walker.set_size(self.costume.size);
         self.worn = None;
         Ok(())
@@ -335,7 +347,7 @@ impl<'a> Desktop<'a> {
     }
 
     fn say(&mut self, lines: &[String]) -> Result<()> {
-        if self.hidden || self.menu.shown {
+        if !self.settings.visible || self.menu.shown {
             return Ok(());
         }
         let picture = self.font.panel(lines, None, self.text_scale());
@@ -417,6 +429,8 @@ fn open_terminal(option: &str) -> Result<()> {
     for terminal in TERMINALS {
         let mut command = Command::new(terminal[0]);
         command.args(&terminal[1..]).arg(&program).arg(option);
+        command.stdin(Stdio::null());
+        command.stdout(Stdio::null()).stderr(Stdio::null());
         match command.spawn() {
             Ok(mut child) => {
                 thread::spawn(move || child.wait());
@@ -544,13 +558,13 @@ impl Card {
 }
 
 /// Allows one desktop pet at a time. X11 undoes this when the program ends.
-fn claim_desktop(conn: &RustConnection, window: Window) -> Result<()> {
+fn claim_desktop(conn: &RustConnection, window: Window) -> Result<bool> {
     let selection = conn.intern_atom(false, b"_TERMIMON_PET")?.reply()?.atom;
     if conn.get_selection_owner(selection)?.reply()?.owner != x11rb::NONE {
-        return Err("이미 데스크톱에 나와 있어요 (끝내려면 펫을 오른쪽 클릭)".into());
+        return Ok(false);
     }
     conn.set_selection_owner(window, selection, x11rb::CURRENT_TIME)?;
-    Ok(())
+    Ok(true)
 }
 
 /// The main monitor without docks and panels.
@@ -604,19 +618,28 @@ struct Side {
 }
 
 impl Costume {
-    fn new(conn: &RustConnection, root: Window, animation: &Animation, area: Area) -> Result<Self> {
+    fn new(
+        conn: &RustConnection,
+        root: Window,
+        animation: &Animation,
+        size: Size,
+        area: Area,
+    ) -> Result<Self> {
         let screen_height = (area.bottom - area.top).max(1) as u32;
-        let mut size = (1, 1);
+        let mut pixels = (1, 1);
         let sides = animation.pictures.iter().map(|picture| {
-            let picture = enlarge(picture, screen_height);
-            size = size_of(&picture);
+            let picture = enlarge(picture, size, screen_height);
+            pixels = size_of(&picture);
             Ok([
                 Side::new(conn, root, &picture)?,
                 Side::new(conn, root, &imageops::flip_horizontal(&picture))?,
             ])
         });
         let sides = sides.collect::<Result<_>>()?;
-        Ok(Costume { size, sides })
+        Ok(Costume {
+            size: pixels,
+            sides,
+        })
     }
 
     fn discard(&self, conn: &RustConnection) -> Result<()> {
@@ -628,15 +651,21 @@ impl Costume {
 }
 
 /// Makes a picture suit the screen. Small monsters stay smaller than large
-/// ones, but even those take up no more than a fifth of the height.
-fn enlarge(picture: &RgbaImage, screen_height: u32) -> RgbaImage {
+/// ones, but even those take up only a limited part of the height.
+fn enlarge(picture: &RgbaImage, size: Size, screen_height: u32) -> RgbaImage {
+    let (thirds, most_percent) = match size {
+        Size::Small => (1, 11),
+        Size::Medium => (2, 20),
+        Size::Large => (3, 29),
+    };
     let (width, height) = picture.dimensions();
-    let most = screen_height / 5 / width.max(height);
-    if most == 0 {
-        let side = (screen_height / 6).max(16);
+    let most = screen_height * most_percent / 100;
+    let most_times = most / width.max(height);
+    if most_times == 0 {
+        let side = (most * 4 / 5).max(16);
         return look::fill(picture, (side, side));
     }
-    let times = (screen_height / 300).clamp(1, most);
+    let times = (screen_height * thirds / 900).clamp(1, most_times);
     imageops::resize(picture, width * times, height * times, FilterType::Nearest)
 }
 
@@ -701,12 +730,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn suits_small_and_large_monsters() {
-        let size = |w, h, screen| enlarge(&RgbaImage::new(w, h), screen).dimensions();
-        assert_eq!(size(50, 46, 1050), (150, 138));
-        assert_eq!(size(87, 89, 1050), (174, 178));
-        assert_eq!(size(320, 160, 1050), (175, 88));
-        assert_eq!(size(50, 46, 300), (50, 46));
+    fn every_monster_grows_with_the_size() {
+        let width = |w, h, size, screen| enlarge(&RgbaImage::new(w, h), size, screen).width();
+        let widths =
+            |w, h| [Size::Small, Size::Medium, Size::Large].map(|size| width(w, h, size, 1050));
+        assert_eq!(widths(50, 46), [50, 100, 150]);
+        assert_eq!(widths(87, 89), [87, 174, 261]);
+        assert_eq!(widths(320, 160), [92, 168, 243]);
+        assert_eq!(width(50, 46, Size::Medium, 300), 50);
     }
 
     #[test]
