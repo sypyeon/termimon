@@ -198,10 +198,9 @@ impl System {
                     }
                 };
                 let number = event.windowNumber();
-                let parts = Part::ALL.into_iter();
-                let under = parts
-                    .filter(|&p| self.windows[p as usize].window.windowNumber() == number)
-                    .next();
+                let under = Part::ALL
+                    .into_iter()
+                    .find(|&p| self.windows[p as usize].window.windowNumber() == number);
                 let part = match what {
                     What::Pressed => {
                         self.pressed = under;
