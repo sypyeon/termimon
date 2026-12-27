@@ -23,7 +23,7 @@ public class W {
 $D="$env:APPDATA\termimon"; mkdir -Force $D | Out-Null; copy check\partner.json $D
 '{"place":"Desktop","size":"Large","visible":true,"automatic":false}' | Out-File -Encoding ascii "$D\settings.json"
 $exe="$PWD\target\release\termimon.exe"
-function Shot($n){ $b=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $i=New-Object System.Drawing.Bitmap $b.Width,$b.Height; $g=[System.Drawing.Graphics]::FromImage($i); $g.CopyFromScreen(0,0,0,0,$i.Size); $m=New-Object System.IO.MemoryStream; $i.Save($m,[System.Drawing.Imaging.ImageFormat]::Jpeg); "IMG-win-$n " + [Convert]::ToBase64String($m.ToArray()) }
+function Shot($n){ $b=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $i=New-Object System.Drawing.Bitmap $b.Width,$b.Height; $g=[System.Drawing.Graphics]::FromImage($i); $g.CopyFromScreen(0,0,0,0,$i.Size); $m=New-Object System.IO.MemoryStream; $i.Save($m,[System.Drawing.Imaging.ImageFormat]::Jpeg); $t=[Convert]::ToBase64String($m.ToArray()); for($k=0;$k -lt $t.Length;$k+=3000){ "IMG-win-$n " + $t.Substring($k,[Math]::Min(3000,$t.Length-$k)) } }
 function List(){ "area $([System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea) front $([W]::GetForegroundWindow())"; foreach($w in [W]::All()){ "  window $w" } }
 function Pick($n){ $a=[W]::All(); if($a.Count -eq 0){ return @(0,0,1,1) }; if($n -eq "pet"){ ,$a[0] } else { ,$a[$a.Count-1] } }
 function Go($n,$x,$y){ $r=Pick $n; $script:px=[int]($r[0]+($r[2]-$r[0])*$x); $script:py=[int]($r[1]+($r[3]-$r[1])*$y); [W]::SetCursorPos($px,$py)|Out-Null; Start-Sleep -m 100 }

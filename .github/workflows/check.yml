@@ -9,7 +9,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: cargo build --release
-      - run: swiftc -o m check/m.swift 2>&1 | grep error; bash check/mac.sh
+      - run: swiftc -suppress-warnings -o m check/m.swift && bash check/mac.sh
   win:
     runs-on: windows-latest
     timeout-minutes: 14
