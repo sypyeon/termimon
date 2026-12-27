@@ -51,6 +51,19 @@ const DRAIN: Duration = Duration::from_millis(50);
 const MARKER: &str = "TERMIMON";
 
 const NO_PARTNER: &str = "아직 파트너가 없어요. 먼저 골라 주세요: termimon --settings";
+const HELP: &str = "\
+사용법: termimon [옵션]
+
+옵션 없이 실행하면 펫이 나와요.
+
+  -s,  --settings    설정
+  -ch, --select      파트너 고르기
+  -e,  --evolve      진화하기
+  -d,  --dex         도감
+  -g,  --game        게임하기
+  -st, --status      레벨과 경험치 보기
+  -p,  --pet on|off  펫 켜고 끄기
+  -h,  --help        이 도움말";
 const NOT_A_TERMINAL: &str = "터미널에서 실행해 주세요";
 
 enum Event {
@@ -74,13 +87,14 @@ fn run() -> Result<u8> {
     // The old picture still works if this fails.
     let _ = refresh_picture();
     let options: Vec<_> = std::env::args().skip(1).collect();
+    // The long names with a single dash are from earlier versions.
     match options.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         [] => start(),
-        ["-settings" | "--settings"] => change_settings(),
-        ["-select" | "--select"] => Ok(report(select()?)),
-        ["-dex" | "--dex"] => Ok(report(dex()?)),
-        ["-evolve" | "--evolve"] => evolve(),
-        ["-pet" | "--pet", choice @ ("on" | "off")] => {
+        ["-s" | "--settings" | "-settings"] => change_settings(),
+        ["-ch" | "--select" | "-select"] => Ok(report(select()?)),
+        ["-d" | "--dex" | "-dex"] => Ok(report(dex()?)),
+        ["-e" | "--evolve" | "-evolve"] => evolve(),
+        ["-p" | "--pet" | "-pet", choice @ ("on" | "off")] => {
             let visible = choice == "on";
             settings::apply(Settings {
                 visible,
@@ -91,7 +105,7 @@ fn run() -> Result<u8> {
                 if visible {
                     "펫을 켰어요."
                 } else {
-                    "펫을 껐어요. 다시 켜려면: termimon -pet on"
+                    "펫을 껐어요. 다시 켜려면: termimon --pet on"
                 }
             );
             Ok(0)
@@ -106,14 +120,16 @@ fn run() -> Result<u8> {
         }
         [startup::OPTION] => terminal_opened(),
         ["--desktop-pet"] => desktop::run(&partner::path()?),
-        ["-game" | "--game"] => games::run().map(|()| 0),
-        ["-status" | "--status"] => {
+        ["-g" | "--game" | "-game"] => games::run().map(|()| 0),
+        ["-st" | "--status" | "-status"] => {
             println!("{}", growth::status()?);
             Ok(0)
         }
-        _ => Err(
-            "사용법: termimon [--settings | -select | -dex | -evolve | -game | -status | -pet on|off]".into(),
-        ),
+        ["-h" | "--help"] => {
+            println!("{HELP}");
+            Ok(0)
+        }
+        _ => Err(format!("모르는 옵션이에요.\n\n{HELP}").into()),
     }
 }
 
@@ -266,7 +282,7 @@ fn run_shell() -> Result<u8> {
     thread::spawn(move || forward_output(reader, output));
     thread::spawn(move || forward_keys(typed_early, &keys, keyboard));
     // Failing to count commits is no reason to disturb the shell; the same
-    // problem is reported by `termimon -status`.
+    // problem is reported by `termimon --status`.
     thread::spawn(move || growth::watch(|m| announcements.send(Event::Announce(m)).is_ok()));
     thread::spawn(partner::renew);
     thread::spawn(move || {
@@ -386,7 +402,7 @@ fn cell_size() -> Option<(u32, u32)> {
     (height > 0 && width > 0).then_some((height.into(), width.into()))
 }
 
-/// Notices when `termimon -select` picks someone else, even in another window.
+/// Notices when `termimon --select` picks someone else, even in another window.
 struct PartnerWatch {
     file: PathBuf,
     seen: Option<SystemTime>,

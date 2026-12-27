@@ -1,4 +1,4 @@
-//! `termimon -game`: small games that earn the partner experience.
+//! `termimon --game`: small games that earn the partner experience.
 
 mod snake;
 mod typing;

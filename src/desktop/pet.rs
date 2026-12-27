@@ -62,10 +62,10 @@ pub enum What {
 }
 
 const MENU: [(&str, Action); 6] = [
-    ("파트너 바꾸기", Action::Open("-select")),
+    ("파트너 바꾸기", Action::Open("--select")),
     ("진화하기", Action::Evolve),
-    ("도감", Action::Open("-dex")),
-    ("게임하기", Action::Open("-game")),
+    ("도감", Action::Open("--dex")),
+    ("게임하기", Action::Open("--game")),
     ("설정", Action::Open("--settings")),
     ("끝내기", Action::Quit),
 ];
@@ -74,7 +74,7 @@ const MENU: [(&str, Action); 6] = [
 enum Action {
     /// Run termimon with this option in a new terminal.
     Open(&'static str),
-    /// The same with `-evolve`, unless it is too early for that.
+    /// The same with `--evolve`, unless it is too early for that.
     Evolve,
     Quit,
 }
@@ -98,7 +98,7 @@ pub fn run(partner_file: &Path) -> Result<u8> {
 
     let (sender, news) = channel();
     let announcements = sender.clone();
-    // As in the terminal, `termimon -status` reports any problem with this.
+    // As in the terminal, `termimon --status` reports any problem with this.
     thread::spawn(move || growth::watch(|m| announcements.send(News::Announce(m)).is_ok()));
     thread::spawn(partner::renew);
 
@@ -276,7 +276,7 @@ impl Desktop {
         for item in news.try_iter() {
             match item {
                 News::Announce(text) => self.say(&[text])?,
-                News::CanEvolve => self.open_terminal("-evolve")?,
+                News::CanEvolve => self.open_terminal("--evolve")?,
                 News::Animation(key, animation) if key == self.partner.key() => {
                     self.animation = animation;
                     self.dress()?;

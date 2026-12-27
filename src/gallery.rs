@@ -1,4 +1,4 @@
-//! The `termimon -select` screen: a searchable grid of monsters.
+//! The `termimon --select` screen: a searchable grid of monsters.
 
 use std::collections::HashMap;
 use std::io::{self, IsTerminal};

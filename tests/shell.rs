@@ -247,7 +247,7 @@ fn saved_name(home: &Home) -> Option<String> {
 #[test]
 fn select_searches_and_saves_the_choice() {
     let home = Home::new();
-    let mut s = Session::start(&home, &["-select"], &[]);
+    let mut s = Session::start(&home, &["--select"], &[]);
     s.wait_for("gallery", |t| t.contains("이상해씨") && has_pet(t));
     write!(s.keyboard, "pika").unwrap();
     s.wait_for("search result", |t| {
@@ -294,6 +294,37 @@ fn selecting_inside_the_shell_changes_the_pet() {
 }
 
 #[test]
+fn every_option_has_a_short_form() {
+    let home = Home::with_partner();
+    for (long, short, shows) in [
+        ("--settings", "-s", "나오는 곳"),
+        ("--select", "-ch", "검색:"),
+        ("--dex", "-d", "검색:"),
+        ("--evolve", "-e", "Lv.3부터 진화"),
+        ("--game", "-g", "1. 뱀"),
+        ("--status", "-st", "Lv.1"),
+        ("--help", "-h", "--settings"),
+    ] {
+        for option in [long, short] {
+            let mut s = Session::start(&home, &[option], &[]);
+            s.wait_for(option, |t| t.contains(shows));
+        }
+        let help = std::process::Command::new(BIN).arg("-h").output().unwrap();
+        assert!(help.status.success());
+        let help = String::from_utf8(help.stdout).unwrap();
+        let listed = |l: &str| l.contains(long) && l.split([' ', ',']).any(|w| w == short);
+        assert!(help.lines().any(listed), "{long} {short} in {help}");
+    }
+    for (option, visible) in [("-p", false), ("--pet", true)] {
+        let choice = if visible { "on" } else { "off" };
+        assert_eq!(Session::start(&home, &[option, choice], &[]).exit_code(), 0);
+        let settings = home.partner().with_file_name("settings.json");
+        let settings = std::fs::read_to_string(settings).unwrap();
+        assert!(settings.contains(&format!(r#""visible":{visible}"#)));
+    }
+}
+
+#[test]
 fn explains_unknown_options() {
     let out = std::process::Command::new(BIN)
         .arg("-what")
@@ -324,7 +355,7 @@ fn pet_stays_off_the_next_time() {
     let home = Home::with_partner();
     for _ in 0..2 {
         // Turning it off twice is fine.
-        assert_eq!(Session::start(&home, &["-pet", "off"], &[]).exit_code(), 0);
+        assert_eq!(Session::start(&home, &["--pet", "off"], &[]).exit_code(), 0);
     }
     let mut s = Session::start(&home, &[], &[]);
     s.type_line("sleep 1; echo ready-$((40+2))");
@@ -336,10 +367,10 @@ fn pet_stays_off_the_next_time() {
 
 #[test]
 fn pet_option_needs_on_or_off() {
-    for args in [&["-pet"][..], &["-pet", "maybe"]] {
+    for args in [&["--pet"][..], &["--pet", "maybe"]] {
         let out = std::process::Command::new(BIN).args(args).output().unwrap();
         assert_eq!(out.status.code(), Some(1));
-        assert!(String::from_utf8_lossy(&out.stderr).contains("-pet on|off"));
+        assert!(String::from_utf8_lossy(&out.stderr).contains("--pet on|off"));
     }
 }
 
@@ -378,7 +409,7 @@ impl Home {
 fn status_counts_commits_once() {
     let home = Home::with_repo();
     for _ in 0..2 {
-        let mut s = Session::start(&home, &["-status"], &[]);
+        let mut s = Session::start(&home, &["--status"], &[]);
         s.wait_for("status", |t| {
             t.contains("Lv.2") && t.contains("10/300") && t.contains("연결 안 됨")
         });
@@ -401,7 +432,7 @@ fn committing_while_running_rewards_the_pet() {
 #[test]
 fn status_needs_a_partner() {
     let home = Home::new();
-    let mut s = Session::start(&home, &["-status"], &[]);
+    let mut s = Session::start(&home, &["--status"], &[]);
     s.wait_for("hint", |t| t.contains("termimon --settings"));
     assert_eq!(s.exit_code(), 1);
 }
@@ -414,7 +445,7 @@ fn an_outdated_saved_picture_is_redrawn_on_start() {
         home.cache().join("pokemon-icon/2.png"),
     )
     .unwrap();
-    for args in [&["-game"][..], &[]] {
+    for args in [&["--game"][..], &[]] {
         let mut s = Session::start(&home, args, &[]);
         s.wait_for("the eight pixels wide picture", |t| t.contains("▀▀▀▀▀▀▀▀"));
     }
@@ -424,7 +455,7 @@ fn an_outdated_saved_picture_is_redrawn_on_start() {
 #[test]
 fn typing_game_earns_experience() {
     let home = Home::with_partner();
-    let mut s = Session::start(&home, &["-game"], &[]);
+    let mut s = Session::start(&home, &["--game"], &[]);
     s.wait_for("menu", |t| t.contains("1. 뱀") && has_pet(t));
     write!(s.keyboard, "3").unwrap();
     s.wait_for("game", |t| t.contains("영어 타자") && t.contains('>'));
@@ -447,7 +478,7 @@ fn typing_game_earns_experience() {
 #[test]
 fn snake_game_ends_at_the_wall() {
     let home = Home::with_partner();
-    let mut s = Session::start(&home, &["-game"], &[]);
+    let mut s = Session::start(&home, &["--game"], &[]);
     s.wait_for("menu", |t| t.contains("1. 뱀"));
     write!(s.keyboard, "\r").unwrap();
     s.wait_for("game", |t| t.contains("먹이 0") && t.contains('┌'));
@@ -489,7 +520,7 @@ fn shows_real_pictures_when_the_terminal_can() {
 #[cfg(target_os = "linux")]
 fn desktop_pet_explains_a_missing_desktop() {
     let home = Home::with_partner();
-    let mut s = Session::start(&home, &["-desktop"], &[("DISPLAY", "")]);
+    let mut s = Session::start(&home, &["--desktop"], &[("DISPLAY", "")]);
     s.wait_for("reason", |t| t.contains("화면에 연결할 수 없어요"));
     assert_eq!(s.exit_code(), 1);
 }
@@ -499,7 +530,7 @@ fn dex_lists_raised_monsters_and_brings_one_back() {
     let home = Home::with_partner();
     let growth = r#"{"since":0,"counted":[],"days":{},"exp":{"pokemon-25":160}}"#;
     std::fs::write(home.partner().with_file_name("growth.json"), growth).unwrap();
-    let mut s = Session::start(&home, &["-dex"], &[]);
+    let mut s = Session::start(&home, &["--dex"], &[]);
     s.wait_for("dex", |t| {
         t.contains("Lv.5 피카츄") && !t.contains("이상해씨") && has_pet(t)
     });
@@ -514,12 +545,12 @@ fn evolves_once_the_level_is_reached() {
     let growth = home.partner().with_file_name("growth.json");
     let exp = |n| format!(r#"{{"since":0,"counted":[],"days":{{}},"exp":{{"pokemon-2":{n}}}}}"#);
     std::fs::write(&growth, exp(39)).unwrap();
-    let mut early = Session::start(&home, &["-evolve"], &[]);
+    let mut early = Session::start(&home, &["--evolve"], &[]);
     early.wait_for("reason", |t| t.contains("Lv.3부터 진화할 수 있어요"));
     assert_eq!(early.exit_code(), 1);
 
     std::fs::write(&growth, exp(40)).unwrap();
-    let mut s = Session::start(&home, &["-evolve"], &[]);
+    let mut s = Session::start(&home, &["--evolve"], &[]);
     s.wait_for("choices", |t| {
         t.contains("x의 진화") && t.contains("Lv.3 피카츄") && has_pet(t)
     });

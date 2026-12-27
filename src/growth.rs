@@ -235,7 +235,7 @@ pub fn status() -> Result<String> {
     let today = growth.earned_on(&day_of(now()));
     let summary = describe(&partner.name, growth.exp(&partner.key()), today, percent());
     let evolution = match evolution::choices(partner.kind, partner.id) {
-        Ok(_) => "지금 할 수 있어요: termimon -evolve".to_owned(),
+        Ok(_) => "지금 할 수 있어요: termimon --evolve".to_owned(),
         Err(e) => e.to_string(),
     };
     Ok(format!("{summary}\n진화    {evolution}\nGitHub  {github}"))

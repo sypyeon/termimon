@@ -33,10 +33,23 @@ termimon --settings
 
 자동 실행을 켜면 셸 설정 파일(`~/.zshrc`, `~/.bashrc`, macOS의 bash는 `~/.bash_profile`, fish는 `~/.config/fish/config.fish`)에 `# >>> termimon >>>`로 시작하는 부분을 추가하고, 끄면 그 부분만 지웁니다. 펫을 숨겼거나 termimon을 지웠으면 평소 셸이 그대로 열립니다.
 
+### 옵션
+
+| 짧게 | 길게 | 하는 일 |
+| --- | --- | --- |
+| `-s` | `--settings` | 설정 |
+| `-ch` | `--select` | 파트너 고르기 |
+| `-e` | `--evolve` | 진화하기 |
+| `-d` | `--dex` | 도감 |
+| `-g` | `--game` | 게임하기 |
+| `-st` | `--status` | 레벨과 경험치 보기 |
+| `-p on`, `-p off` | `--pet on`, `--pet off` | 펫 켜고 끄기 |
+| `-h` | `--help` | 도움말 |
+
 ### 파트너 바꾸기
 
 ```sh
-termimon -select
+termimon --select
 ```
 
 방향키로 고르고 Enter로 선택합니다. 글자를 입력하면 이름이나 번호로 검색하고, Tab으로 포켓몬과 디지몬을 오갑니다. 이름은 한국어와 영어 모두 됩니다. termimon이 켜져 있으면 펫이 바로 바뀝니다. 글자로 그리는 터미널에서는 창을 키우면 그림도 커져서 더 또렷합니다.
@@ -44,7 +57,7 @@ termimon -select
 ### 진화
 
 ```sh
-termimon -evolve
+termimon --evolve
 ```
 
 레벨이 되면 펫이 진화할 수 있다고 알려 줍니다. 저절로 진화하지는 않으니, 원할 때 위 명령이나 설정, 데스크톱 펫의 메뉴에서 진화시키면 됩니다. 갈 수 있는 모습이 여럿이면 하나를 고릅니다.
@@ -56,7 +69,7 @@ termimon -evolve
 ### 도감
 
 ```sh
-termimon -dex
+termimon --dex
 ```
 
 경험치를 얻은 적 있는 몬스터를 레벨과 함께 보여 줍니다. Enter를 누르면 다시 파트너로 데려옵니다.
@@ -73,7 +86,7 @@ termimon -dex
 하루에 300까지 쌓을 수 있고, 넘친 만큼은 사라집니다. 레벨과 오늘 쌓은 양은 이렇게 봅니다.
 
 ```sh
-termimon -status
+termimon --status
 ```
 
 - 설정의 **성장 속도**로 경험치와 하루 한도를 함께 바꿉니다. 느림은 절반, 빠름은 3배입니다.
@@ -95,7 +108,7 @@ termimon -status
 ### 게임
 
 ```sh
-termimon -game
+termimon --game
 ```
 
 | 게임 | 경험치 |
@@ -149,7 +162,7 @@ termimon은 셸을 가상 터미널(PTY) 안에서 실행하고, 출력을 그�
 | `src/desktop/` | 데스크톱 펫의 창, 움직임, 말풍선과 메뉴 |
 | `src/sprite.rs` | 그림을 줄이고 터미널 문자로 표시 |
 | `src/monsters.rs` | 몬스터 목록과 그림 내려받기 |
-| `src/gallery.rs` | `-select` 선택 화면 |
+| `src/gallery.rs` | `--select` 선택 화면 |
 | `src/commits.rs` | 로컬 저장소에서 내 커밋 찾기 |
 | `src/github.rs` | GitHub에서 해결한 이슈와 병합된 PR 찾기 |
 | `src/evolution.rs` | 무엇으로, 몇 레벨에 진화하는지 |
@@ -177,11 +190,11 @@ Linux, macOS, Windows 10 이상(Windows Terminal)이 목표입니다. Windows에
 
 ## 계획
 
-- [x] 포켓몬 / 디지몬 선택 (`termimon -select`)
+- [x] 포켓몬 / 디지몬 선택 (`termimon --select`)
 - [x] 나오는 곳, 크기, 펫 켜고 끄기 (`termimon --settings`)
 - [x] 커밋, 이슈, PR로 경험치 얻기
 - [x] 게임으로 경험치 얻기
-- [x] 진화 (`termimon -evolve`)
+- [x] 진화 (`termimon --evolve`)
 
 ## 데이터 출처
 
