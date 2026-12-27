@@ -7,7 +7,6 @@ use std::time::{Duration, SystemTime};
 use image::RgbaImage;
 use serde::{Deserialize, Serialize};
 
-#[cfg(target_os = "linux")]
 use crate::desktop::Animation;
 use crate::sprite::{self, Sprite};
 use crate::{Result, http};
@@ -125,7 +124,6 @@ impl Store {
     }
 
     /// The moving picture, if there is one for this monster.
-    #[cfg(target_os = "linux")]
     pub fn animation(&self, kind: Kind, id: u32) -> Result<Animation> {
         if kind != Kind::Pokemon {
             return Err("no animations of Digimon".into());

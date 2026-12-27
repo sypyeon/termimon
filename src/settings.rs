@@ -64,15 +64,11 @@ impl Default for Settings {
 /// The saved settings, or the usual ones if there are none.
 pub fn load() -> Settings {
     let read = || -> Result<Settings> { Ok(serde_json::from_slice(&fs::read(path()?)?)?) };
-    let mut settings = read().unwrap_or_else(|_| Settings {
+    read().unwrap_or_else(|_| Settings {
         // How earlier versions remembered `termimon -pet off`.
         visible: !partner::folder().is_ok_and(|f| f.join("pet-off").exists()),
         ..Settings::default()
-    });
-    if !desktop::AVAILABLE {
-        settings.place = Place::Terminal;
-    }
-    settings
+    })
 }
 
 pub fn save(settings: &Settings) -> Result<()> {
@@ -120,6 +116,7 @@ enum Row {
 impl Row {
     fn all() -> Vec<Row> {
         let mut rows = vec![
+            Row::Place,
             Row::Size,
             Row::Visible,
             Row::Open(Page::Partner),
@@ -127,10 +124,7 @@ impl Row {
             Row::Open(Page::Games),
         ];
         if startup::AVAILABLE {
-            rows.insert(2, Row::Automatic);
-        }
-        if desktop::AVAILABLE {
-            rows.insert(0, Row::Place);
+            rows.insert(3, Row::Automatic);
         }
         rows
     }
