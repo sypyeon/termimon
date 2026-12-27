@@ -24,6 +24,10 @@ impl Home {
         let names = "id,language,name,genus\n1,3,이상해씨,x\n25,3,피카츄,x\n25,9,Pikachu,x\n";
         std::fs::create_dir_all(home.cache().join("pokemon")).unwrap();
         std::fs::write(home.cache().join("pokemon.csv"), names).unwrap();
+        let species = "id,evolves_from_species_id\n1,\n2,\n25,2\n";
+        std::fs::write(home.cache().join("pokemon_species.csv"), species).unwrap();
+        let evolutions = "id,evolved_species_id,minimum_level\n1,25,3\n";
+        std::fs::write(home.cache().join("pokemon_evolution.csv"), evolutions).unwrap();
         for id in [1, 25] {
             image::RgbaImage::from_pixel(8, 8, image::Rgba([200, 180, 40, 255]))
                 .save(home.cache().join(format!("pokemon/{id}.png")))
@@ -499,6 +503,28 @@ fn dex_lists_raised_monsters_and_brings_one_back() {
     s.type_line("");
     s.wait_for("confirmation", |t| t.contains("피카츄 선택 완료"));
     assert_eq!(saved_name(&home).as_deref(), Some("피카츄"));
+}
+
+#[test]
+fn evolves_once_the_level_is_reached() {
+    let home = Home::with_partner();
+    let growth = home.partner().with_file_name("growth.json");
+    let exp = |n| format!(r#"{{"since":0,"counted":[],"days":{{}},"exp":{{"pokemon-2":{n}}}}}"#);
+    std::fs::write(&growth, exp(39)).unwrap();
+    let mut early = Session::start(&home, &["-evolve"], &[]);
+    early.wait_for("reason", |t| t.contains("Lv.3부터 진화할 수 있어요"));
+    assert_eq!(early.exit_code(), 1);
+
+    std::fs::write(&growth, exp(40)).unwrap();
+    let mut s = Session::start(&home, &["-evolve"], &[]);
+    s.wait_for("choices", |t| {
+        t.contains("x의 진화") && t.contains("Lv.3 피카츄") && has_pet(t)
+    });
+    s.type_line("");
+    s.wait_for("confirmation", |t| t.contains("x → 피카츄 진화 완료!"));
+    assert_eq!(saved_name(&home).as_deref(), Some("피카츄"));
+    let saved = std::fs::read_to_string(&growth).unwrap();
+    assert!(saved.contains(r#""pokemon-2":40"#) && saved.contains(r#""pokemon-25":40"#));
 }
 
 #[test]

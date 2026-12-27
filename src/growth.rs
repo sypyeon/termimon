@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use crate::github::{self, GitHub};
 use crate::monsters::write_file;
 use crate::partner::{self, Partner};
-use crate::{NO_PARTNER, Result, commits};
+use crate::{NO_PARTNER, Result, commits, evolution};
 
 const COMMIT_EXP: u64 = 10;
 pub const ISSUE_EXP: u64 = 100;
@@ -80,6 +80,15 @@ impl Growth {
 
     fn earned_on(&self, day: &str) -> u64 {
         self.days.get(day).copied().unwrap_or(0)
+    }
+
+    /// Hands experience on to what a monster becomes. It keeps its own, so
+    /// that it stays in the dex and can become something else later.
+    fn evolve(&mut self, from: &str, to: &str) {
+        let exp = self.exp(from).max(self.exp(to));
+        if exp > 0 {
+            self.exp.insert(to.to_owned(), exp);
+        }
     }
 
     /// Rewards a monster for new deeds, up to the limit of the day each was
@@ -178,6 +187,12 @@ pub fn levels() -> Result<HashMap<String, u32>> {
     Ok(earned.map(|(key, exp)| (key, level(exp))).collect())
 }
 
+/// Hands the experience of one monster on to what it becomes.
+pub fn evolve(from: &str, to: &str) -> Result<()> {
+    let since = now().saturating_sub(HEAD_START);
+    update(&growth_file()?, since, |g| g.evolve(from, to)).map(drop)
+}
+
 /// Counts new work everywhere, then describes the partner.
 pub fn status() -> Result<String> {
     let partner = partner::load(&partner::path()?).ok_or(NO_PARTNER)?;
@@ -194,7 +209,11 @@ pub fn status() -> Result<String> {
     };
     let today = growth.earned_on(&day_of(now()));
     let summary = describe(&partner.name, growth.exp(&partner.key()), today);
-    Ok(format!("{summary}\nGitHub  {github}"))
+    let evolution = match evolution::choices(partner.kind, partner.id) {
+        Ok(_) => "지금 할 수 있어요: termimon -evolve".to_owned(),
+        Err(e) => e.to_string(),
+    };
+    Ok(format!("{summary}\n진화    {evolution}\nGitHub  {github}"))
 }
 
 /// The partner's level and progress in a few short lines.
@@ -306,10 +325,13 @@ pub fn watch(mut announce: impl FnMut(String) -> bool) -> Result<()> {
             // Read again even without deeds: another window may have counted.
             let after = reward(&partner, deeds)?.exp(&key);
             last = Some((key, after));
-            if let Some(message) = announcement(before, after)
-                && !announce(message)
-            {
-                return Ok(());
+            if let Some(mut message) = announcement(before, after) {
+                if evolution::unlocked((partner.kind, partner.id), level(before), level(after)) {
+                    message += " 진화할 수 있어요!";
+                }
+                if !announce(message) {
+                    return Ok(());
+                }
             }
         }
         thread::sleep(CHECK_COMMITS);
@@ -401,6 +423,19 @@ mod tests {
         // Switching partners must not count old work again.
         g.reward("b", commits([T, T + 1, T + 2]));
         assert_eq!((g.exp("a"), g.exp("b")), (20, 10));
+    }
+
+    #[test]
+    fn evolving_hands_on_experience() {
+        let mut g = Growth::new(T);
+        g.reward("a", commits([T, T + 1]));
+        g.evolve("a", "b");
+        assert_eq!((g.exp("a"), g.exp("b")), (20, 20));
+        g.reward("b", commits([T + 2]));
+        g.evolve("a", "b");
+        assert_eq!(g.exp("b"), 30, "never loses any");
+        g.evolve("new", "c");
+        assert_eq!(g.exp("c"), 0);
     }
 
     #[test]

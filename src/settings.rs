@@ -101,6 +101,7 @@ pub fn apply(new: Settings) -> Result<()> {
 pub enum Page {
     Partner,
     Dex,
+    Evolution,
     Games,
 }
 
@@ -120,6 +121,7 @@ impl Row {
             Row::Size,
             Row::Visible,
             Row::Open(Page::Partner),
+            Row::Open(Page::Evolution),
             Row::Open(Page::Dex),
             Row::Open(Page::Games),
         ];
@@ -137,6 +139,7 @@ impl Row {
             Row::Automatic => "자동 실행",
             Row::Open(Page::Partner) => "파트너 바꾸기",
             Row::Open(Page::Dex) => "도감",
+            Row::Open(Page::Evolution) => "진화하기",
             Row::Open(Page::Games) => "게임하기",
         }
     }

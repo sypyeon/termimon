@@ -17,7 +17,7 @@ use crate::monsters::Store;
 use crate::partner::Partner;
 use crate::random::Random;
 use crate::settings::{self, Place, Settings, Size};
-use crate::{NO_PARTNER, PartnerWatch, Result, growth, look};
+use crate::{NO_PARTNER, PartnerWatch, Result, evolution, growth, look};
 
 const TICK: Duration = Duration::from_millis(33);
 /// Ticks between checks for a new partner, screen size and so on.
@@ -61,8 +61,9 @@ pub enum What {
     Moved,
 }
 
-const MENU: [(&str, Action); 5] = [
+const MENU: [(&str, Action); 6] = [
     ("파트너 바꾸기", Action::Open("-select")),
+    ("진화하기", Action::Evolve),
     ("도감", Action::Open("-dex")),
     ("게임하기", Action::Open("-game")),
     ("설정", Action::Open("--settings")),
@@ -73,12 +74,16 @@ const MENU: [(&str, Action); 5] = [
 enum Action {
     /// Run termimon with this option in a new terminal.
     Open(&'static str),
+    /// The same with `-evolve`, unless it is too early for that.
+    Evolve,
     Quit,
 }
 
 /// What other threads found.
 enum News {
     Announce(String),
+    /// The partner can become something else.
+    CanEvolve,
     /// The moving picture of the monster with this key.
     Animation(String, Animation),
 }
@@ -233,10 +238,10 @@ impl Desktop {
                 if let Some(line) = self.menu_line(event.at.1) {
                     self.close_menu()?;
                     let action = MENU[line].1;
-                    if let Action::Open(option) = action
-                        && let Err(e) = system::open_terminal(option)
-                    {
-                        self.say(&[e.to_string(), format!("termimon {option}")])?;
+                    match action {
+                        Action::Open(option) => self.open_terminal(option)?,
+                        Action::Evolve => self.ask_about_evolution(),
+                        Action::Quit => {}
                     }
                     return Ok(Some(action));
                 }
@@ -246,10 +251,31 @@ impl Desktop {
         Ok(None)
     }
 
+    fn open_terminal(&mut self, option: &str) -> Result<()> {
+        match system::open_terminal(option) {
+            Ok(()) => Ok(()),
+            Err(e) => self.say(&[e.to_string(), format!("termimon {option}")]),
+        }
+    }
+
+    /// In the background, because it may need the network. A terminal opened
+    /// too early would close again before anyone could read why.
+    fn ask_about_evolution(&self) {
+        let (kind, id) = (self.partner.kind, self.partner.id);
+        let sender = self.sender.clone();
+        thread::spawn(move || {
+            let _ = sender.send(match evolution::choices(kind, id) {
+                Ok(_) => News::CanEvolve,
+                Err(e) => News::Announce(e.to_string()),
+            });
+        });
+    }
+
     fn listen(&mut self, news: &Receiver<News>) -> Result<()> {
         for item in news.try_iter() {
             match item {
                 News::Announce(text) => self.say(&[text])?,
+                News::CanEvolve => self.open_terminal("-evolve")?,
                 News::Animation(key, animation) if key == self.partner.key() => {
                     self.animation = animation;
                     self.dress()?;

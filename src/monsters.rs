@@ -10,12 +10,13 @@ use image::{ImageFormat, RgbaImage};
 use serde::{Deserialize, Serialize};
 
 use crate::desktop::Animation;
+use crate::evolution::{self, Evolution};
 use crate::sprite::{self, Sprite};
 use crate::{Result, http};
 
 /// PokeAPI's own data repository: one file with every name, instead of a
 /// thousand API calls.
-const POKEMON_NAMES: &str = "https://raw.githubusercontent.com/PokeAPI/pokeapi/master/data/v2/csv/pokemon_species_names.csv";
+const POKEMON_TABLES: &str = "https://raw.githubusercontent.com/PokeAPI/pokeapi/master/data/v2/csv";
 const POKEMON_PICTURES: &str =
     "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon";
 /// One exact version of our own copy, so that nobody can change what is
@@ -90,6 +91,31 @@ struct Digimon {
     /// Missing if there are no pictures.
     id: Option<u32>,
     frames: Option<Frames>,
+    #[serde(default)]
+    stage: Stage,
+    /// Folders, some with a remark such as `numemon[mistake]`.
+    #[serde(default)]
+    evolves_to: Vec<String>,
+}
+
+#[derive(Default, Deserialize)]
+struct Stage {
+    en: String,
+}
+
+impl Stage {
+    /// The level needed to reach it.
+    fn level(&self) -> u32 {
+        match self.en.as_str() {
+            "Baby II" => 5,
+            "Rookie" => 10,
+            "Champion" | "Armor" => 20,
+            "Ultimate" => 35,
+            "Mega" => 50,
+            "Mega+" => 65,
+            _ => 1,
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -124,7 +150,8 @@ impl Store {
         match kind {
             Kind::Pokemon => {
                 let file = self.folder.join("pokemon.csv");
-                self.cached(&file, POKEMON_NAMES, Some(LIST_AGE), |bytes| {
+                let url = format!("{POKEMON_TABLES}/pokemon_species_names.csv");
+                self.cached(&file, &url, Some(LIST_AGE), |bytes| {
                     parse_pokemon(std::str::from_utf8(bytes)?)
                 })
             }
@@ -133,6 +160,26 @@ impl Store {
                 Ok(digimon.filter_map(|d| d.monster()).collect())
             }
         }
+    }
+
+    /// What a monster can become.
+    pub fn evolutions(&self, kind: Kind, id: u32) -> Result<Vec<Evolution>> {
+        if kind == Kind::Digimon {
+            return Ok(digimon_evolutions(id, &self.digimon()?));
+        }
+        let table = |name: &str| {
+            let file = self.folder.join(format!("{name}.csv"));
+            let url = format!("{POKEMON_TABLES}/{name}.csv");
+            self.cached(&file, &url, Some(LIST_AGE), |bytes| {
+                let text = std::str::from_utf8(bytes)?;
+                // Otherwise it is an error page or the like.
+                let usable = text.starts_with("id,");
+                usable
+                    .then(|| text.to_owned())
+                    .ok_or("진화 정보를 읽을 수 없어요".into())
+            })
+        };
+        evolution::of_pokemon(id, &table("pokemon_species")?, &table("pokemon_evolution")?)
     }
 
     /// Also those of earlier versions that are no longer in the list.
@@ -306,6 +353,23 @@ fn parse_digimon(json: &[u8]) -> Result<Vec<Digimon>> {
     Ok(list)
 }
 
+/// Like in the shows, each stage takes much longer than the one before.
+fn digimon_evolutions(id: u32, all: &[Digimon]) -> Vec<Evolution> {
+    let Some(own) = all.iter().find(|d| d.id == Some(id)) else {
+        return vec![];
+    };
+    let into = own.evolves_to.iter().filter_map(|to| {
+        let folder = to.split(['(', '[']).next()?;
+        let digimon = all.iter().find(|d| d.folder == folder)?;
+        digimon.frames?;
+        Some(Evolution {
+            id: digimon.id?,
+            level: digimon.stage.level().max(own.stage.level() + 5),
+        })
+    });
+    into.collect()
+}
+
 /// Turns the frames of a Digimon, which all share one canvas, into pictures
 /// like those of Pokémon: facing left and without a shadow.
 fn digimon_animation(idle: &[Vec<u8>], walking: &[Vec<u8>]) -> Result<Animation> {
@@ -413,7 +477,7 @@ mod tests {
     #[test]
     fn reads_the_digimon_list() {
         let json = r#"[{"folder":"agumon","id":289,"name":{"ko":"아구몬","en":"Agumon"},
-            "stage":{"ko":"성장기"},"frames":{"idle":13,"walking":12,"attack":16}},
+            "stage":{"ko":"성장기","en":"Rookie"},"frames":{"idle":13,"walking":12,"attack":16}},
             {"folder":"tri","name":{"ko":"트리","en":"Tri"}}]"#;
         let list = parse_digimon(json.as_bytes()).unwrap();
         let monsters: Vec<_> = list.iter().filter_map(Digimon::monster).collect();
@@ -427,6 +491,40 @@ mod tests {
         );
         assert!(parse_digimon(b"[]").is_err());
         assert!(parse_digimon(b"<html>").is_err());
+    }
+
+    #[test]
+    fn digimon_evolve_by_stage() {
+        let one = |folder: &str, id: u32, stage: &str, to: &str| {
+            format!(
+                r#"{{"folder":"{folder}","id":{id},"name":{{"ko":"","en":""}},"stage":{{"en":"{stage}"}},
+                "evolves_to":[{to}],"frames":{{"idle":1,"walking":1}}}}"#
+            )
+        };
+        let hidden = r#"{"folder":"tri","name":{"ko":"","en":""},"stage":{"en":"Rookie"}}"#;
+        let json = [
+            one("koromon", 1, "Baby II", r#""agumon","tri","gone""#),
+            one(
+                "agumon",
+                2,
+                "Rookie",
+                r#""greymon","numemon[mistake]","omnimon(+gabumon)[warp]""#,
+            ),
+            one("greymon", 3, "Champion", ""),
+            one("numemon", 4, "Champion", r#""greymon[mode]""#),
+            one("omnimon", 5, "Mega+", ""),
+            hidden.to_owned(),
+        ];
+        let all = parse_digimon(format!("[{}]", json.join(",")).as_bytes()).unwrap();
+        let of = |id| {
+            let found = digimon_evolutions(id, &all).into_iter();
+            found.map(|e| (e.id, e.level)).collect::<Vec<_>>()
+        };
+        assert_eq!(of(1), [(2, 10)], "only into those with pictures");
+        assert_eq!(of(2), [(3, 20), (4, 20), (5, 65)]);
+        assert_eq!(of(3), []);
+        assert_eq!(of(4), [(3, 25)], "even within a stage it takes a little");
+        assert_eq!(of(99), [], "not in the list");
     }
 
     #[test]

@@ -50,6 +50,8 @@ pub struct Gallery {
     selected: usize,
     /// For the dex: the level of each monster to show, by `Monster::key`.
     levels: Option<HashMap<String, u32>>,
+    /// Shown instead of the two worlds, when only one is of interest.
+    title: Option<String>,
 }
 
 impl Gallery {
@@ -60,6 +62,7 @@ impl Gallery {
             query: String::new(),
             selected: 0,
             levels: None,
+            title: None,
         }
     }
 
@@ -68,6 +71,14 @@ impl Gallery {
         Gallery {
             levels: Some(levels),
             ..Gallery::new(kind)
+        }
+    }
+
+    /// Shows only what a monster can become, with the level it will have.
+    pub fn evolution(partner: &Partner, choices: HashMap<String, u32>) -> Self {
+        Gallery {
+            title: Some(format!(" {}의 진화 ", partner.name)),
+            ..Gallery::dex(partner.kind, choices)
         }
     }
 
@@ -121,7 +132,7 @@ impl Gallery {
                 self.query.pop();
                 0
             }
-            KeyCode::Tab => {
+            KeyCode::Tab if self.title.is_none() => {
                 self.kind = match self.kind {
                     Kind::Pokemon => Kind::Digimon,
                     Kind::Digimon => Kind::Pokemon,
@@ -159,7 +170,11 @@ impl Gallery {
         }
 
         let mut col = 1;
-        for (kind, label) in [(Kind::Pokemon, " 포켓몬 "), (Kind::Digimon, " 디지몬 ")] {
+        let tabs = match &self.title {
+            Some(title) => vec![(self.kind, title.as_str())],
+            None => vec![(Kind::Pokemon, " 포켓몬 "), (Kind::Digimon, " 디지몬 ")],
+        };
+        for (kind, label) in tabs {
             let style = if kind == self.kind {
                 "\x1b[7m"
             } else {
@@ -218,7 +233,11 @@ impl Gallery {
             push(&mut out, format_args!("\x1b[m"));
         }
 
-        let help = " ←↑↓→ 이동  Enter 선택  Tab 포켓몬/디지몬  PgUp/PgDn 넘기기  Esc 닫기";
+        let help = if self.title.is_some() {
+            " ←↑↓→ 이동  Enter 진화  Esc 닫기"
+        } else {
+            " ←↑↓→ 이동  Enter 선택  Tab 포켓몬/디지몬  PgUp/PgDn 넘기기  Esc 닫기"
+        };
         push(&mut out, format_args!("\x1b[2m"));
         text(&mut out, (rows - 1, 0), help, cols - 1);
         push(&mut out, format_args!("\x1b[m"));
@@ -545,6 +564,30 @@ mod tests {
         assert_eq!(chosen(&mut g), Some(3));
         press(&mut g, &[Tab]);
         assert!(show(&g, SIZE).contains("아직 함께한 몬스터가 없어요"));
+    }
+
+    #[test]
+    fn evolution_shows_only_the_choices() {
+        let partner = Partner {
+            kind: Kind::Pokemon,
+            id: 1,
+            name: "이상해씨".into(),
+            sprite: vec![],
+        };
+        let mut g = Gallery::evolution(&partner, HashMap::from([("pokemon-2".to_owned(), 16)]));
+        let named = |id| Monster::new(Kind::Pokemon, id, &format!("몬스터{id}"), "", String::new());
+        g.set_list(Kind::Pokemon, Ok((1..=5).map(named).collect()));
+        press(&mut g, &[Tab]);
+        let page = show(&g, SIZE);
+        assert!(
+            page.contains("이상해씨의 진화") && page.contains("Lv.16 몬스터2"),
+            "{page}"
+        );
+        assert!(
+            !page.contains("디지몬") && !page.contains("몬스터1"),
+            "{page}"
+        );
+        assert_eq!(chosen(&mut g), Some(2));
     }
 
     #[test]

@@ -1,5 +1,6 @@
 mod commits;
 mod desktop;
+mod evolution;
 mod gallery;
 mod games;
 mod github;
@@ -78,6 +79,7 @@ fn run() -> Result<u8> {
         ["-settings" | "--settings"] => change_settings(),
         ["-select" | "--select"] => Ok(report(select()?)),
         ["-dex" | "--dex"] => Ok(report(dex()?)),
+        ["-evolve" | "--evolve"] => evolve(),
         ["-pet" | "--pet", choice @ ("on" | "off")] => {
             let visible = choice == "on";
             settings::apply(Settings {
@@ -110,7 +112,7 @@ fn run() -> Result<u8> {
             Ok(0)
         }
         _ => Err(
-            "사용법: termimon [--settings | -select | -dex | -game | -status | -pet on|off]".into(),
+            "사용법: termimon [--settings | -select | -dex | -evolve | -game | -status | -pet on|off]".into(),
         ),
     }
 }
@@ -160,6 +162,7 @@ fn change_settings() -> Result<u8> {
     settings::run(|page| match page {
         Page::Partner => select().map(drop),
         Page::Dex => dex().map(drop),
+        Page::Evolution => evolve().map(drop),
         Page::Games => games::run(),
     })?;
     Ok(0)
@@ -181,6 +184,21 @@ fn select() -> Result<Option<Partner>> {
 /// Lets the user pick a partner raised before.
 fn dex() -> Result<Option<Partner>> {
     pick(Gallery::dex(current_kind()?, growth::levels()?))
+}
+
+/// Lets the user pick what the partner becomes, if it is ready.
+fn evolve() -> Result<u8> {
+    let partner = partner::load(&partner::path()?).ok_or(NO_PARTNER)?;
+    let choices = evolution::choices(partner.kind, partner.id);
+    let choices = choices.map_err(|e| format!("{}: {e}", partner.name))?;
+    let Some(evolved) = gallery::choose(Gallery::evolution(&partner, choices))? else {
+        println!("진화하지 않고 닫았어요.");
+        return Ok(0);
+    };
+    growth::evolve(&partner.key(), &evolved.key())?;
+    partner::save(&partner::path()?, &evolved)?;
+    println!("{} → {} 진화 완료!", partner.name, evolved.name);
+    Ok(0)
 }
 
 /// Lets the user pick a partner from a gallery and saves it.
