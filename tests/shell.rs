@@ -84,8 +84,12 @@ fn size(rows: u16, cols: u16) -> PtySize {
 
 impl Session {
     fn start(home: &Home, args: &[&str], env: &[(&str, &str)]) -> Self {
+        Self::run(BIN, home, args, env)
+    }
+
+    fn run(program: &str, home: &Home, args: &[&str], env: &[(&str, &str)]) -> Self {
         let pty = native_pty_system().openpty(size(24, 80)).unwrap();
-        let mut cmd = CommandBuilder::new(BIN);
+        let mut cmd = CommandBuilder::new(program);
         cmd.args(args);
         cmd.cwd(env!("CARGO_MANIFEST_DIR"));
         cmd.env("HOME", &home.0);
@@ -526,4 +530,63 @@ fn stays_in_the_terminal_without_a_desktop() {
     assert_eq!(s.exit_code(), 0);
     let mut shell = Session::start(&home, &[], &[("DISPLAY", "")]);
     shell.wait_for("pet", has_pet);
+}
+
+/// Enough of a terminal emulator: opens the user's shell.
+#[cfg(target_os = "linux")]
+fn open_terminal(home: &Home) -> Session {
+    let env = [("SHELL", "/bin/bash"), ("PS1", "$ ")];
+    Session::run("/bin/bash", home, &[], &env)
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn starts_with_every_terminal_only_if_wanted() {
+    let home = Home::with_partner();
+    let file = home.0.join(".bashrc");
+    std::fs::write(&file, "MINE=42\n").unwrap();
+    let toggle = |key: &str, answer: &str| {
+        let mut s = Session::start(&home, &["--settings"], &[("SHELL", "/bin/bash")]);
+        s.wait_for("settings", |t| t.contains("자동 실행"));
+        write!(s.keyboard, "\x1b[B\x1b[B\x1b[B{key}").unwrap();
+        s.wait_for("outcome", |t| t.contains(answer));
+    };
+
+    toggle("\x1b[C", "저절로 시작돼요");
+    let mut s = open_terminal(&home);
+    s.wait_for("pet", has_pet);
+    s.type_line("echo mine-$MINE-$TERMIMON");
+    s.wait_for("the user's settings", |t| t.contains("mine-42-1"));
+    // One exit closes the terminal.
+    s.type_line("exit 3");
+    assert_eq!(s.exit_code(), 0);
+
+    // Commands run through the shell are left alone.
+    let args = ["-ic", "echo plain-$((40+2))"];
+    let mut s = Session::run("/bin/bash", &home, &args, &[]);
+    s.wait_for("output", |t| t.contains("plain-42") && !has_pet(t));
+
+    toggle("\x1b[D", "직접 실행할 때만");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "MINE=42\n");
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn a_missing_termimon_does_not_break_the_shell() {
+    let home = Home::with_partner();
+    let mut s = Session::start(&home, &["--settings"], &[("SHELL", "/bin/bash")]);
+    s.wait_for("settings", |t| t.contains("자동 실행"));
+    write!(s.keyboard, "\x1b[B\x1b[B\x1b[B\x1b[C").unwrap();
+    s.wait_for("outcome", |t| t.contains("저절로 시작돼요"));
+    let file = home.0.join(".bashrc");
+    let text = std::fs::read_to_string(&file).unwrap();
+    // Uninstalled, and failing at once.
+    for program in ["/nowhere/termimon", "/bin/false"] {
+        std::fs::write(&file, text.replace(BIN, program)).unwrap();
+        let mut s = open_terminal(&home);
+        s.type_line("echo still-$((40+2))");
+        s.wait_for("shell", |t| {
+            t.contains("still-42") && !t.contains("No such")
+        });
+    }
 }

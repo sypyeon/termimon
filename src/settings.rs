@@ -12,7 +12,7 @@ use crate::monsters::write_file;
 use crate::partner::{self, Partner};
 use crate::screen::{FullScreen, ask, draw_partner, text};
 use crate::sprite::push;
-use crate::{MARKER, NOT_A_TERMINAL, Result, desktop, growth};
+use crate::{MARKER, NOT_A_TERMINAL, Result, desktop, growth, startup};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub enum Place {
@@ -46,6 +46,8 @@ pub struct Settings {
     pub place: Place,
     pub size: Size,
     pub visible: bool,
+    /// Whether every new terminal starts termimon.
+    pub automatic: bool,
 }
 
 impl Default for Settings {
@@ -54,6 +56,7 @@ impl Default for Settings {
             place: Place::default(),
             size: Size::default(),
             visible: true,
+            automatic: false,
         }
     }
 }
@@ -84,6 +87,9 @@ fn path() -> Result<PathBuf> {
 /// Keeps the old ones if that is impossible.
 pub fn apply(new: Settings) -> Result<()> {
     let old = load();
+    if new.automatic != old.automatic {
+        startup::set(new.automatic)?;
+    }
     save(&new)?;
     if new.place == Place::Desktop && new.visible {
         desktop::start().or_else(|e| {
@@ -107,6 +113,7 @@ enum Row {
     Place,
     Size,
     Visible,
+    Automatic,
     Open(Page),
 }
 
@@ -119,6 +126,9 @@ impl Row {
             Row::Open(Page::Dex),
             Row::Open(Page::Games),
         ];
+        if startup::AVAILABLE {
+            rows.insert(2, Row::Automatic);
+        }
         if desktop::AVAILABLE {
             rows.insert(0, Row::Place);
         }
@@ -130,6 +140,7 @@ impl Row {
             Row::Place => "나오는 곳",
             Row::Size => "크기",
             Row::Visible => "펫",
+            Row::Automatic => "자동 실행",
             Row::Open(Page::Partner) => "파트너 바꾸기",
             Row::Open(Page::Dex) => "도감",
             Row::Open(Page::Games) => "게임하기",
@@ -141,6 +152,7 @@ impl Row {
         let place = |place| Settings { place, ..now };
         let size = |size| Settings { size, ..now };
         let visible = |visible| Settings { visible, ..now };
+        let automatic = |automatic| Settings { automatic, ..now };
         match self {
             Row::Place => vec![
                 ("터미널", place(Place::Terminal)),
@@ -152,6 +164,7 @@ impl Row {
                 ("크게", size(Size::Large)),
             ],
             Row::Visible => vec![("보이기", visible(true)), ("숨기기", visible(false))],
+            Row::Automatic => vec![("끄기", automatic(false)), ("켜기", automatic(true))],
             Row::Open(_) => vec![],
         }
     }
@@ -254,8 +267,10 @@ impl Menu {
 }
 
 /// What to tell the user after a change.
-fn outcome(new: Settings, inside: bool) -> &'static str {
+fn outcome(old: Settings, new: Settings, inside: bool) -> &'static str {
     match new {
+        _ if new.automatic && !old.automatic => "이제 터미널을 열면 termimon이 저절로 시작돼요.",
+        _ if old.automatic && !new.automatic => "이제 직접 실행할 때만 시작돼요.",
         Settings { visible: false, .. } => "펫을 숨겼어요.",
         Settings {
             place: Place::Desktop,
@@ -287,7 +302,7 @@ pub fn run(open: impl Fn(Page) -> Result<()>) -> Result<()> {
                     Some(Request::Open(page)) => break page,
                     Some(Request::Apply(new)) => {
                         menu.message = match apply(new) {
-                            Ok(()) => outcome(new, inside).to_owned(),
+                            Ok(()) => outcome(menu.settings, new, inside).to_owned(),
                             Err(e) => e.to_string(),
                         };
                         menu.settings = load();
@@ -358,8 +373,9 @@ mod tests {
                         place,
                         size,
                         visible,
+                        automatic: !visible,
                     };
-                    for row in [Row::Place, Row::Size, Row::Visible] {
+                    for row in [Row::Place, Row::Size, Row::Visible, Row::Automatic] {
                         let choices = row.choices(now);
                         assert_eq!(choices.iter().filter(|c| c.1 == now).count(), 1);
                     }

@@ -26,8 +26,11 @@ termimon --settings
 | 나오는 곳 (Linux만) | 터미널, 데스크톱 중 한 곳 |
 | 크기 | 작게, 보통, 크게 |
 | 펫 | 보이기, 숨기기 |
+| 자동 실행 (Linux, macOS) | 터미널을 열 때마다 저절로 시작하기 |
 
 파트너 바꾸기, 도감, 게임도 여기서 열 수 있습니다.
+
+자동 실행을 켜면 셸 설정 파일(`~/.zshrc`, `~/.bashrc`, macOS의 bash는 `~/.bash_profile`, fish는 `~/.config/fish/config.fish`)에 `# >>> termimon >>>`로 시작하는 부분을 추가하고, 끄면 그 부분만 지웁니다. 펫을 숨겼거나 termimon을 지웠으면 평소 셸이 그대로 열립니다.
 
 ### 파트너 바꾸기
 
@@ -139,6 +142,7 @@ termimon은 셸을 가상 터미널(PTY) 안에서 실행하고, 출력을 그�
 | `src/screen.rs` | 전체 화면을 쓰는 기능들의 공통 부분 |
 | `src/random.rs` | 난수 |
 | `src/partner.rs` | 고른 파트너 저장 |
+| `src/startup.rs` | 셸 설정 파일에 자동 실행 넣고 빼기 |
 | `src/settings.rs` | 설정 저장과 `--settings` 화면 |
 
 테스트는 `cargo test`로 실행합니다.

@@ -16,6 +16,7 @@ mod scanner;
 mod screen;
 mod settings;
 mod sprite;
+mod startup;
 
 use std::io::{self, IsTerminal, Read, Write};
 use std::path::{Path, PathBuf};
@@ -101,6 +102,7 @@ fn run() -> Result<u8> {
             })?;
             start()
         }
+        [startup::OPTION] => terminal_opened(),
         ["--desktop-pet"] => desktop::run(&partner::path()?),
         ["-game" | "--game"] => games::run().map(|()| 0),
         ["-status" | "--status"] => {
@@ -136,6 +138,22 @@ fn start() -> Result<u8> {
         }
     );
     Ok(0)
+}
+
+/// Runs in each new terminal if the user wants that. Succeeds once the shell
+/// inside has ended, so that the one around it ends too. Fails to let that
+/// one go on as usual.
+fn terminal_opened() -> Result<u8> {
+    const GO_ON: u8 = 1;
+    let settings = settings::load();
+    let ready = partner::load(&partner::path()?).is_some();
+    if std::env::var_os(MARKER).is_some() || !settings.visible || !ready {
+        return Ok(GO_ON);
+    }
+    match settings.place {
+        Place::Terminal => run_shell().map(|_| 0),
+        Place::Desktop => desktop::start().map(|()| GO_ON),
+    }
 }
 
 fn change_settings() -> Result<u8> {
