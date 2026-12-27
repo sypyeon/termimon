@@ -12,7 +12,7 @@ use crate::monsters::write_file;
 use crate::partner::{self, Partner};
 use crate::screen::{FullScreen, ask, draw_partner, text};
 use crate::sprite::push;
-use crate::{MARKER, NOT_A_TERMINAL, Result, desktop, growth, startup};
+use crate::{MARKER, NO_PARTNER, NOT_A_TERMINAL, Result, desktop, growth, startup};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub enum Place {
@@ -27,6 +27,26 @@ pub enum Size {
     #[default]
     Medium,
     Large,
+}
+
+/// How fast monsters grow.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub enum Speed {
+    Slow,
+    #[default]
+    Normal,
+    Fast,
+}
+
+impl Speed {
+    /// Experience compared to normal.
+    pub fn percent(self) -> u64 {
+        match self {
+            Speed::Slow => 50,
+            Speed::Normal => 100,
+            Speed::Fast => 300,
+        }
+    }
 }
 
 impl Size {
@@ -48,6 +68,9 @@ pub struct Settings {
     pub visible: bool,
     /// Whether every new terminal starts termimon.
     pub automatic: bool,
+    pub speed: Speed,
+    /// Allows changing levels at will, to try things out.
+    pub developer: bool,
 }
 
 impl Default for Settings {
@@ -57,6 +80,8 @@ impl Default for Settings {
             size: Size::default(),
             visible: true,
             automatic: false,
+            speed: Speed::default(),
+            developer: false,
         }
     }
 }
@@ -111,15 +136,21 @@ enum Row {
     Size,
     Visible,
     Automatic,
+    Speed,
+    Developer,
+    /// Not a setting: moves the partner by a level.
+    Level,
     Open(Page),
 }
 
 impl Row {
-    fn all() -> Vec<Row> {
+    fn all(settings: Settings) -> Vec<Row> {
         let mut rows = vec![
             Row::Place,
             Row::Size,
             Row::Visible,
+            Row::Speed,
+            Row::Developer,
             Row::Open(Page::Partner),
             Row::Open(Page::Evolution),
             Row::Open(Page::Dex),
@@ -127,6 +158,10 @@ impl Row {
         ];
         if startup::AVAILABLE {
             rows.insert(3, Row::Automatic);
+        }
+        if settings.developer {
+            let developer = rows.iter().position(|r| *r == Row::Developer);
+            rows.insert(developer.map_or(0, |i| i + 1), Row::Level);
         }
         rows
     }
@@ -137,6 +172,9 @@ impl Row {
             Row::Size => "크기",
             Row::Visible => "펫",
             Row::Automatic => "자동 실행",
+            Row::Speed => "성장 속도",
+            Row::Developer => "개발 모드",
+            Row::Level => "레벨",
             Row::Open(Page::Partner) => "파트너 바꾸기",
             Row::Open(Page::Dex) => "도감",
             Row::Open(Page::Evolution) => "진화하기",
@@ -150,6 +188,8 @@ impl Row {
         let size = |size| Settings { size, ..now };
         let visible = |visible| Settings { visible, ..now };
         let automatic = |automatic| Settings { automatic, ..now };
+        let speed = |speed| Settings { speed, ..now };
+        let developer = |developer| Settings { developer, ..now };
         match self {
             Row::Place => vec![
                 ("터미널", place(Place::Terminal)),
@@ -162,7 +202,13 @@ impl Row {
             ],
             Row::Visible => vec![("보이기", visible(true)), ("숨기기", visible(false))],
             Row::Automatic => vec![("끄기", automatic(false)), ("켜기", automatic(true))],
-            Row::Open(_) => vec![],
+            Row::Speed => vec![
+                ("느림", speed(Speed::Slow)),
+                ("보통", speed(Speed::Normal)),
+                ("빠름", speed(Speed::Fast)),
+            ],
+            Row::Developer => vec![("끄기", developer(false)), ("켜기", developer(true))],
+            Row::Level | Row::Open(_) => vec![],
         }
     }
 }
@@ -178,6 +224,7 @@ struct Menu {
 #[derive(Debug, PartialEq)]
 enum Request {
     Apply(Settings),
+    ChangeLevel(i32),
     Open(Page),
     Close,
 }
@@ -185,15 +232,31 @@ enum Request {
 impl Menu {
     fn new(settings: Settings) -> Self {
         Menu {
-            rows: Row::all(),
+            rows: Row::all(settings),
             selected: 0,
             settings,
             message: String::new(),
         }
     }
 
+    /// Takes over settings, keeping the same row selected.
+    fn set_settings(&mut self, settings: Settings) {
+        if settings.developer != self.settings.developer {
+            let row = self.rows[self.selected];
+            self.rows = Row::all(settings);
+            let same = self.rows.iter().position(|r| *r == row);
+            self.selected = same.unwrap_or(0);
+        }
+        self.settings = settings;
+    }
+
     fn key(&mut self, key: KeyCode) -> Option<Request> {
         let row = self.rows[self.selected];
+        match (row, key) {
+            (Row::Level, KeyCode::Left) => return Some(Request::ChangeLevel(-1)),
+            (Row::Level, KeyCode::Right | KeyCode::Enter) => return Some(Request::ChangeLevel(1)),
+            _ => {}
+        }
         let choices = row.choices(self.settings);
         let current = choices.iter().position(|c| c.1 == self.settings);
         let last = choices.len().saturating_sub(1);
@@ -245,6 +308,15 @@ impl Menu {
             }
             text(out, (row, LEFT), &line, width);
             push(out, format_args!("\x1b[m"));
+            if *item == Row::Level {
+                let column = LEFT + line.width() as u16;
+                text(
+                    out,
+                    (row, column),
+                    " ← 내리기  올리기 →",
+                    size.1.saturating_sub(column),
+                );
+            }
             for (name, settings) in item.choices(self.settings) {
                 let column = LEFT + line.width() as u16;
                 let choice = format!(" {name} ");
@@ -267,6 +339,9 @@ impl Menu {
 fn outcome(old: Settings, new: Settings, inside: bool) -> &'static str {
     match new {
         _ if new.automatic && !old.automatic => "이제 터미널을 열면 termimon이 저절로 시작돼요.",
+        _ if new.speed != old.speed => "성장 속도를 바꿨어요. 지금부터 얻는 경험치에 적용돼요.",
+        _ if new.developer && !old.developer => "이제 레벨을 마음대로 바꿀 수 있어요.",
+        _ if old.developer && !new.developer => "개발 모드를 껐어요. 바꾼 레벨은 그대로예요.",
         _ if old.automatic && !new.automatic => "이제 직접 실행할 때만 시작돼요.",
         Settings { visible: false, .. } => "펫을 숨겼어요.",
         Settings {
@@ -292,7 +367,7 @@ pub fn run(open: impl Fn(Page) -> Result<()>) -> Result<()> {
             loop {
                 let key = ask(|size, out| menu.draw(partner.as_ref(), size, out))?;
                 // They may have changed elsewhere meanwhile.
-                menu.settings = load();
+                menu.set_settings(load());
                 match menu.key(key) {
                     None => {}
                     Some(Request::Close) => return Ok(()),
@@ -302,7 +377,15 @@ pub fn run(open: impl Fn(Page) -> Result<()>) -> Result<()> {
                             Ok(()) => outcome(menu.settings, new, inside).to_owned(),
                             Err(e) => e.to_string(),
                         };
-                        menu.settings = load();
+                        menu.set_settings(load());
+                    }
+                    Some(Request::ChangeLevel(by)) => {
+                        let changed = partner.as_ref().map(|p| growth::change_level(p, by));
+                        menu.message = match changed {
+                            Some(Err(e)) => e.to_string(),
+                            Some(Ok(())) => String::new(),
+                            None => NO_PARTNER.to_owned(),
+                        };
                     }
                 }
             }
@@ -371,14 +454,41 @@ mod tests {
                         size,
                         visible,
                         automatic: !visible,
+                        speed: Speed::Fast,
+                        developer: visible,
                     };
-                    for row in [Row::Place, Row::Size, Row::Visible, Row::Automatic] {
+                    for row in [
+                        Row::Place,
+                        Row::Size,
+                        Row::Visible,
+                        Row::Automatic,
+                        Row::Speed,
+                        Row::Developer,
+                    ] {
                         let choices = row.choices(now);
                         assert_eq!(choices.iter().filter(|c| c.1 == now).count(), 1);
                     }
                 }
             }
         }
+    }
+
+    #[test]
+    fn only_developers_can_change_the_level() {
+        let mut m = Menu::new(Settings::default());
+        assert!(!m.rows.contains(&Row::Level));
+        m.selected = m.rows.iter().position(|r| *r == Row::Developer).unwrap();
+        let Some(Request::Apply(settings)) = m.key(KeyCode::Right) else {
+            panic!("cannot be turned on");
+        };
+        assert!(settings.developer);
+        m.set_settings(settings);
+        assert_eq!(m.rows[m.selected], Row::Developer);
+        m.key(KeyCode::Down);
+        assert_eq!(m.key(KeyCode::Right), Some(Request::ChangeLevel(1)));
+        assert_eq!(m.key(KeyCode::Left), Some(Request::ChangeLevel(-1)));
+        m.set_settings(Settings::default());
+        assert!(m.selected < m.rows.len() && !m.rows.contains(&Row::Level));
     }
 
     #[test]

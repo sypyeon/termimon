@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use crate::github::{self, GitHub};
 use crate::monsters::write_file;
 use crate::partner::{self, Partner};
-use crate::{NO_PARTNER, Result, commits, evolution};
+use crate::{NO_PARTNER, Result, commits, evolution, settings};
 
 const COMMIT_EXP: u64 = 10;
 pub const ISSUE_EXP: u64 = 100;
@@ -58,7 +58,7 @@ pub struct Growth {
     since: u64,
     /// Keys of deeds already counted.
     counted: BTreeSet<String>,
-    /// Experience earned on each day, for the daily limit.
+    /// Experience earned on each day at normal speed, for the daily limit.
     days: BTreeMap<String, u64>,
     /// Experience of each monster, by `Partner::key`.
     exp: BTreeMap<String, u64>,
@@ -91,9 +91,16 @@ impl Growth {
         }
     }
 
+    /// Moves a monster to the start of a level this far away.
+    fn change_level(&mut self, monster: &str, by: i32) {
+        let new = level(self.exp(monster)).saturating_add_signed(by);
+        let exp = exp_for(new.clamp(1, MAX_LEVEL));
+        self.exp.insert(monster.to_owned(), exp);
+    }
+
     /// Rewards a monster for new deeds, up to the limit of the day each was
     /// done. Anything beyond the limit is lost.
-    fn reward(&mut self, monster: &str, deeds: impl IntoIterator<Item = Deed>) {
+    fn reward(&mut self, monster: &str, deeds: impl IntoIterator<Item = Deed>, percent: u64) {
         for deed in deeds {
             if deed.time < self.since || !self.counted.insert(deed.key) {
                 continue;
@@ -101,7 +108,7 @@ impl Growth {
             let today = self.days.entry(day_of(deed.time)).or_default();
             let exp = deed.exp.min(DAILY_LIMIT - *today);
             *today += exp;
-            *self.exp.entry(monster.to_owned()).or_default() += exp;
+            *self.exp.entry(monster.to_owned()).or_default() += exp * percent / 100;
         }
     }
 }
@@ -160,7 +167,7 @@ fn announcement(before: u64, after: u64) -> Option<String> {
     })
 }
 
-fn describe(name: &str, exp: u64, today: u64) -> String {
+fn describe(name: &str, exp: u64, today: u64, percent: u64) -> String {
     let level = level(exp);
     let progress = if level == MAX_LEVEL {
         "최고 레벨!".to_owned()
@@ -169,7 +176,16 @@ fn describe(name: &str, exp: u64, today: u64) -> String {
         let needed = exp_for(level + 1) - exp_for(level);
         format!("{} {done}/{needed}", bar(done, needed))
     };
-    format!("{name}  Lv.{level}\n경험치  {progress}\n오늘    {today}/{DAILY_LIMIT}")
+    format!(
+        "{name}  Lv.{level}\n경험치  {progress}\n오늘    {}",
+        today_line(today, percent)
+    )
+}
+
+/// Today's experience and its limit, as they are at a speed.
+fn today_line(today: u64, percent: u64) -> String {
+    let scaled = |exp| exp * percent / 100;
+    format!("{}/{}", scaled(today), scaled(DAILY_LIMIT))
 }
 
 fn bar(done: u64, total: u64) -> String {
@@ -193,6 +209,15 @@ pub fn evolve(from: &str, to: &str) -> Result<()> {
     update(&growth_file()?, since, |g| g.evolve(from, to)).map(drop)
 }
 
+/// Raises or lowers the partner's level, for trying things out.
+pub fn change_level(partner: &Partner, by: i32) -> Result<()> {
+    let since = now().saturating_sub(HEAD_START);
+    update(&growth_file()?, since, |g| {
+        g.change_level(&partner.key(), by)
+    })
+    .map(drop)
+}
+
 /// Counts new work everywhere, then describes the partner.
 pub fn status() -> Result<String> {
     let partner = partner::load(&partner::path()?).ok_or(NO_PARTNER)?;
@@ -208,7 +233,7 @@ pub fn status() -> Result<String> {
         },
     };
     let today = growth.earned_on(&day_of(now()));
-    let summary = describe(&partner.name, growth.exp(&partner.key()), today);
+    let summary = describe(&partner.name, growth.exp(&partner.key()), today, percent());
     let evolution = match evolution::choices(partner.kind, partner.id) {
         Ok(_) => "지금 할 수 있어요: termimon -evolve".to_owned(),
         Err(e) => e.to_string(),
@@ -221,10 +246,10 @@ pub fn brief(partner: &Partner) -> Result<Vec<String>> {
     let growth = reward(partner, [])?;
     let exp = growth.exp(&partner.key());
     let today = growth.earned_on(&day_of(now()));
-    Ok(brief_lines(&partner.name, exp, today))
+    Ok(brief_lines(&partner.name, exp, today, percent()))
 }
 
-fn brief_lines(name: &str, exp: u64, today: u64) -> Vec<String> {
+fn brief_lines(name: &str, exp: u64, today: u64, percent: u64) -> Vec<String> {
     let level = level(exp);
     let progress = if level == MAX_LEVEL {
         "최고 레벨!".to_owned()
@@ -235,21 +260,21 @@ fn brief_lines(name: &str, exp: u64, today: u64) -> Vec<String> {
     vec![
         format!("{name} Lv.{level}"),
         progress,
-        format!("오늘 {today}/{DAILY_LIMIT}"),
+        format!("오늘 {}", today_line(today, percent)),
     ]
 }
 
 /// What a single deed came to.
 pub struct Earned {
     exp: u64,
-    today: u64,
+    today: String,
     level: u32,
     level_up: bool,
 }
 
 impl Earned {
     pub fn describe(&self) -> String {
-        let mut text = format!("+{} EXP  (오늘 {}/{DAILY_LIMIT})", self.exp, self.today);
+        let mut text = format!("+{} EXP  (오늘 {})", self.exp, self.today);
         if self.level_up {
             text += &format!("  레벨 업! Lv.{}", self.level);
         }
@@ -271,12 +296,12 @@ pub fn reward_game(partner: &Partner, exp: u64) -> Result<Earned> {
     let growth = update(&growth_file()?, since, |g| {
         before = g.exp(&key);
         // A game without points is not worth remembering.
-        g.reward(&key, (exp > 0).then_some(game));
+        g.reward(&key, (exp > 0).then_some(game), percent());
     })?;
     let after = growth.exp(&key);
     Ok(Earned {
         exp: after - before,
-        today: growth.earned_on(&day_of(now())),
+        today: today_line(growth.earned_on(&day_of(now())), percent()),
         level: level(after),
         level_up: level(after) > level(before),
     })
@@ -340,7 +365,9 @@ pub fn watch(mut announce: impl FnMut(String) -> bool) -> Result<()> {
 
 fn reward(partner: &Partner, deeds: impl IntoIterator<Item = Deed>) -> Result<Growth> {
     let since = now().saturating_sub(HEAD_START);
-    update(&growth_file()?, since, |g| g.reward(&partner.key(), deeds))
+    update(&growth_file()?, since, |g| {
+        g.reward(&partner.key(), deeds, percent())
+    })
 }
 
 fn commit_deeds(repos: &[PathBuf]) -> Vec<Deed> {
@@ -363,6 +390,11 @@ fn all_repos() -> Vec<PathBuf> {
     repos
 }
 
+/// How much of the usual experience the user wants.
+fn percent() -> u64 {
+    settings::load().speed.percent()
+}
+
 fn growth_file() -> Result<PathBuf> {
     Ok(partner::folder()?.join("growth.json"))
 }
@@ -378,9 +410,9 @@ mod tests {
 
     #[test]
     fn brief_shows_progress_until_the_last_level() {
-        let lines = brief_lines("피카츄", 100, 30);
+        let lines = brief_lines("피카츄", 100, 30, 100);
         assert_eq!(lines, ["피카츄 Lv.4", "경험치 10/70", "오늘 30/300"]);
-        assert_eq!(brief_lines("뮤", 1_000_000, 0)[1], "최고 레벨!");
+        assert_eq!(brief_lines("뮤", 1_000_000, 0, 100)[1], "최고 레벨!");
     }
 
     /// 15 minutes past an hour, so nearby seconds share a day in any time zone.
@@ -418,20 +450,60 @@ mod tests {
     #[test]
     fn each_deed_counts_once() {
         let mut g = Growth::new(T);
-        g.reward("a", commits([T, T + 1, T + 1, T - 1]));
+        g.reward("a", commits([T, T + 1, T + 1, T - 1]), 100);
         assert_eq!(g.exp("a"), 20);
         // Switching partners must not count old work again.
-        g.reward("b", commits([T, T + 1, T + 2]));
+        g.reward("b", commits([T, T + 1, T + 2]), 100);
         assert_eq!((g.exp("a"), g.exp("b")), (20, 10));
+    }
+
+    #[test]
+    fn speed_changes_both_experience_and_the_limit() {
+        for (percent, one, most) in [(50, 5, 150), (100, 10, 300), (300, 30, 900)] {
+            let mut g = Growth::new(0);
+            g.reward("a", commits([T]), percent);
+            assert_eq!(g.exp("a"), one);
+            g.reward("a", commits(T..T + 40), percent);
+            assert_eq!(g.exp("a"), most);
+            let today = brief_lines("x", 0, g.earned_on(&day_of(T)), percent).pop();
+            assert_eq!(today, Some(format!("오늘 {most}/{most}")));
+        }
+    }
+
+    #[test]
+    fn a_new_speed_does_not_reopen_a_finished_day() {
+        let mut g = Growth::new(0);
+        g.reward("a", commits(T..T + 30), 50);
+        g.reward("a", commits([T + 50]), 300);
+        assert_eq!(g.exp("a"), 150);
+    }
+
+    #[test]
+    fn developers_move_through_the_levels() {
+        let mut g = Growth::new(0);
+        g.reward("a", commits([T]), 100);
+        assert_eq!(level(g.exp("a")), 2);
+        g.change_level("a", 1);
+        assert_eq!(g.exp("a"), exp_for(3));
+        g.change_level("a", -1);
+        assert_eq!(g.exp("a"), exp_for(2));
+        for _ in 0..200 {
+            g.change_level("a", 1);
+        }
+        assert_eq!(level(g.exp("a")), MAX_LEVEL);
+        g.change_level("a", -1);
+        assert_eq!(level(g.exp("a")), MAX_LEVEL - 1);
+        g.change_level("new", -1);
+        assert_eq!(g.exp("new"), 0);
     }
 
     #[test]
     fn evolving_hands_on_experience() {
         let mut g = Growth::new(T);
-        g.reward("a", commits([T, T + 1]));
+        g.reward("a", commits([T, T + 1]), 100);
         g.evolve("a", "b");
         assert_eq!((g.exp("a"), g.exp("b")), (20, 20));
-        g.reward("b", commits([T + 2]));
+        g.reward("b", commits([T + 2]), 100);
         g.evolve("a", "b");
         assert_eq!(g.exp("b"), 30, "never loses any");
         g.evolve("new", "c");
@@ -441,20 +513,20 @@ mod tests {
     #[test]
     fn a_day_has_a_limit_shared_by_all_monsters() {
         let mut g = Growth::new(0);
-        g.reward("a", commits(T..T + 29));
+        g.reward("a", commits(T..T + 29), 100);
         let issue = || Deed {
             key: "issue-1".into(),
             time: T,
             exp: ISSUE_EXP,
         };
-        g.reward("b", [issue()]);
+        g.reward("b", [issue()], 100);
         assert_eq!((g.exp("a"), g.exp("b")), (290, 10));
-        g.reward("a", commits([T + 30]));
+        g.reward("a", commits([T + 30]), 100);
         assert_eq!(g.exp("a"), 290);
         assert_eq!(g.earned_on(&day_of(T)), DAILY_LIMIT);
-        g.reward("a", commits([T + DAY]));
+        g.reward("a", commits([T + DAY]), 100);
         assert_eq!(g.exp("a"), 300, "a new day");
-        g.reward("a", [issue()]);
+        g.reward("a", [issue()], 100);
         assert_eq!(g.exp("a"), 300, "what the limit cut off stays lost");
     }
 
@@ -462,9 +534,9 @@ mod tests {
     fn saves_between_updates_and_never_overwrites_a_damaged_file() {
         let dir = temp("growth");
         let file = dir.join("growth.json");
-        update(&file, T, |g| g.reward("a", commits([T]))).unwrap();
+        update(&file, T, |g| g.reward("a", commits([T]), 100)).unwrap();
         // Counting starts from the first run, not from this later one.
-        let g = update(&file, T + DAY, |g| g.reward("a", commits([T, T + 5]))).unwrap();
+        let g = update(&file, T + DAY, |g| g.reward("a", commits([T, T + 5]), 100)).unwrap();
         assert_eq!(g.exp("a"), 20);
         fs::write(&file, "damaged").unwrap();
         assert!(update(&file, 0, |_| {}).is_err());
@@ -481,7 +553,8 @@ mod tests {
                 let file = &file;
                 s.spawn(move || {
                     for i in 0..10 {
-                        update(file, 0, |g| g.reward("a", commits([T + t * DAY + i]))).unwrap();
+                        update(file, 0, |g| g.reward("a", commits([T + t * DAY + i]), 100))
+                            .unwrap();
                     }
                 });
             }
@@ -499,11 +572,11 @@ mod tests {
 
     #[test]
     fn describes_the_partner() {
-        let text = describe("피카츄", 60, 30);
+        let text = describe("피카츄", 60, 30, 100);
         for part in ["피카츄", "Lv.3", "20/50", "30/300"] {
             assert!(text.contains(part), "{part} in {text}");
         }
-        assert!(describe("x", u64::MAX, 0).contains("Lv.100"));
+        assert!(describe("x", u64::MAX, 0, 100).contains("Lv.100"));
         assert_eq!(bar(0, 50), "░".repeat(20));
     }
 }
