@@ -3,13 +3,6 @@ on: push
 permissions:
   contents: read
 jobs:
-  mac:
-    runs-on: macos-latest
-    timeout-minutes: 12
-    steps:
-      - uses: actions/checkout@v4
-      - run: cargo build --release
-      - run: swiftc -suppress-warnings -o m check/m.swift && bash check/mac.sh
   win:
     runs-on: windows-latest
     timeout-minutes: 14

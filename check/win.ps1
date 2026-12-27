@@ -30,11 +30,11 @@ function Go($n,$x,$y){ $r=Pick $n; $script:px=[int]($r[0]+($r[2]-$r[0])*$x); $sc
 function Click($n,$x,$y,$d=2,$u=4){ Go $n $x $y; [W]::mouse_event($d,0,0,0,0); Start-Sleep -m 100; [W]::mouse_event($u,0,0,0,0); Start-Sleep -m 100 }
 & $exe; "start $LASTEXITCODE"; Start-Sleep 3; List; Shot 1
 Go pet 0.5 0.6; "centre: $([W]::At($px,$py))"; Go pet 0.02 0.02; "corner: $([W]::At($px,$py))"
-function Try($d,$u){ for($i=0;$i -lt 8;$i++){ $x=if($i%2){0.65}else{0.35}; Click pet $x 0.65 $d $u; Start-Sleep -m 500; if([W]::All().Count -gt 1){ "  try $i"; break } } }
-Try 2 4; List; Shot 2; Start-Sleep 5
-Try 8 16; Go menu 0.5 0.3; Start-Sleep -m 400; List; Shot 3
+function Poke($d,$u){ for($i=0;$i -lt 8;$i++){ $x=if($i%2){0.65}else{0.35}; Click pet $x 0.65 $d $u; Start-Sleep -m 500; if([W]::All().Count -gt 1){ "  try $i"; break } } }
+Poke 2 4; List; Shot 2; Start-Sleep 5
+Poke 8 16; Go menu 0.5 0.3; Start-Sleep -m 400; List; Shot 3
 Click menu 0.5 0.3; Start-Sleep 8; List; Shot 4
 Get-CimInstance Win32_Process -Filter "Name='termimon.exe'" | Select ProcessId,ParentProcessId,CommandLine | Out-String
-Try 8 16; Click menu 0.5 0.9; Start-Sleep 1
+Poke 8 16; Click menu 0.5 0.9; Start-Sleep 1
 "left: $((Get-CimInstance Win32_Process -Filter "Name='termimon.exe'" | ? CommandLine -like '*desktop-pet*' | measure).Count)"
 Get-Process termimon -ErrorAction SilentlyContinue | Stop-Process
