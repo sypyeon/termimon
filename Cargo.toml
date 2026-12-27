@@ -3,6 +3,10 @@ name = "termimon"
 version = "0.1.0"
 edition = "2024"
 
+[features]
+# Changing levels at will, to try things out. Not for everyday use.
+developer = []
+
 [dependencies]
 base64 = "0.23.1"
 chrono = { version = "0.4.46", default-features = false, features = ["clock", "serde"] }

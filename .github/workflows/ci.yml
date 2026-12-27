@@ -17,4 +17,6 @@ jobs:
       - run: rustup update stable --no-self-update
       # The desktop pet's test needs a display.
       - run: ${{ runner.os == 'Linux' && 'xvfb-run -a' || '' }} cargo test --locked
+      - run: cargo test --locked --all-features --bin termimon
       - run: cargo clippy --all-targets --locked -- -D warnings
+      - run: cargo clippy --all-targets --all-features --locked -- -D warnings

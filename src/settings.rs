@@ -160,7 +160,6 @@ impl Row {
             Row::Size,
             Row::Visible,
             Row::Speed,
-            Row::Developer,
             Row::Open(Page::Partner),
             Row::Open(Page::Evolution),
             Row::Open(Page::Dex),
@@ -169,9 +168,11 @@ impl Row {
         if startup::AVAILABLE {
             rows.insert(3, Row::Automatic);
         }
-        if settings.developer {
-            let developer = rows.iter().position(|r| *r == Row::Developer);
-            rows.insert(developer.map_or(0, |i| i + 1), Row::Level);
+        if cfg!(feature = "developer") {
+            let level = settings.developer.then_some(Row::Level);
+            let first_page = rows.iter().position(|r| matches!(r, Row::Open(_)));
+            let at = first_page.unwrap_or(rows.len());
+            rows.splice(at..at, std::iter::once(Row::Developer).chain(level));
         }
         rows
     }
@@ -484,6 +485,18 @@ mod tests {
     }
 
     #[test]
+    #[cfg(not(feature = "developer"))]
+    fn ordinary_builds_have_nothing_for_developers() {
+        let menu = Menu::new(Settings {
+            // As left behind by a build for developers.
+            developer: true,
+            ..Settings::default()
+        });
+        assert!(!menu.rows.contains(&Row::Developer) && !menu.rows.contains(&Row::Level));
+    }
+
+    #[test]
+    #[cfg(feature = "developer")]
     fn only_developers_can_change_the_level() {
         let mut m = Menu::new(Settings::default());
         assert!(!m.rows.contains(&Row::Level));
