@@ -1,10 +1,12 @@
 //! Which monsters exist, and downloading their names and pictures.
 
+use std::collections::HashSet;
 use std::fs;
+use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-use image::RgbaImage;
+use image::{ImageFormat, RgbaImage};
 use serde::{Deserialize, Serialize};
 
 use crate::desktop::Animation;
@@ -16,8 +18,13 @@ use crate::{Result, http};
 const POKEMON_NAMES: &str = "https://raw.githubusercontent.com/PokeAPI/pokeapi/master/data/v2/csv/pokemon_species_names.csv";
 const POKEMON_PICTURES: &str =
     "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon";
-/// A page large enough to hold every Digimon.
-const DIGIMON_LIST: &str = "https://digi-api.com/api/v1/digimon?pageSize=5000";
+/// One exact version of our own copy, so that nobody can change what is
+/// downloaded without a new version of this program.
+const DIGIMON: &str = "https://raw.githubusercontent.com/sypyeon/digimon-up-sprites/7a14d1a09efd6f0b8352f1e37abac9705e0a4def";
+/// Saved lists from other versions are not used.
+const DIGIMON_LIST: &str = "digimon-7a14d1a.json";
+/// Shadows are black and let the ground shine through.
+const DARKEST_SHADOW: u8 = 16;
 const KOREAN: &str = "3";
 const ENGLISH: &str = "9";
 /// How long to trust a saved list before looking for new monsters.
@@ -75,6 +82,29 @@ impl Monster {
     }
 }
 
+/// An entry of our list of Digimon.
+#[derive(Deserialize)]
+struct Digimon {
+    folder: String,
+    name: Names,
+    /// Missing if there are no pictures.
+    id: Option<u32>,
+    frames: Option<Frames>,
+}
+
+#[derive(Deserialize)]
+struct Names {
+    ko: String,
+    en: String,
+}
+
+/// How many pictures each animation has.
+#[derive(Clone, Copy, Deserialize)]
+struct Frames {
+    idle: usize,
+    walking: usize,
+}
+
 /// Downloads monsters, keeping copies so each is fetched only once.
 pub struct Store {
     agent: ureq::Agent,
@@ -99,14 +129,48 @@ impl Store {
                 })
             }
             Kind::Digimon => {
-                let file = self.folder.join("digimon.json");
-                self.cached(&file, DIGIMON_LIST, Some(LIST_AGE), parse_digimon)
+                let digimon = self.digimon()?.into_iter();
+                Ok(digimon.filter_map(|d| d.monster()).collect())
             }
         }
     }
 
+    /// Also those of earlier versions that are no longer in the list.
+    pub fn list_with_former(&self, kind: Kind) -> Result<Vec<Monster>> {
+        let mut list = self.list(kind)?;
+        if kind == Kind::Digimon
+            && let Ok(bytes) = fs::read(self.folder.join("digimon.json"))
+            && let Ok(former) = parse_former_digimon(&bytes)
+        {
+            let known: HashSet<_> = list.iter().map(|m| m.id).collect();
+            list.extend(former.into_iter().filter(|m| !known.contains(&m.id)));
+        }
+        Ok(list)
+    }
+
+    fn digimon(&self) -> Result<Vec<Digimon>> {
+        let (file, url) = (
+            self.folder.join(DIGIMON_LIST),
+            format!("{DIGIMON}/digimon.json"),
+        );
+        self.cached(&file, &url, None, parse_digimon)
+    }
+
     pub fn picture(&self, monster: &Monster) -> Result<Sprite> {
         let file = self.picture_file(monster.kind, monster.id);
+        if monster.kind == Kind::Digimon {
+            if monster.image_url.is_empty() {
+                let saved = self.saved_picture(monster.kind, monster.id, sprite::MAX_SIDE);
+                return saved.ok_or_else(|| "no picture".into());
+            }
+            if !file.exists() {
+                let bytes = self.download(&monster.image_url)?;
+                let picture = digimon_animation(&[bytes], &[])?.pictures.remove(0);
+                let mut png = Cursor::new(vec![]);
+                picture.write_to(&mut png, ImageFormat::Png)?;
+                write_file(&file, png.get_ref())?;
+            }
+        }
         self.cached(&file, &monster.image_url, None, |bytes| {
             sprite::from_image(bytes, sprite::MAX_SIDE)
         })
@@ -114,27 +178,65 @@ impl Store {
 
     /// Like `picture`, but never downloads.
     pub fn saved_picture(&self, kind: Kind, id: u32, max_side: u32) -> Option<Sprite> {
-        let bytes = fs::read(self.picture_file(kind, id)).ok()?;
+        let bytes = self.saved(kind, id)?;
         sprite::from_image(&bytes, max_side).ok()
     }
 
     /// The original picture in full size, if it was downloaded before.
     pub fn saved_original(&self, kind: Kind, id: u32) -> Option<RgbaImage> {
-        sprite::decode(&fs::read(self.picture_file(kind, id)).ok()?).ok()
+        sprite::decode(&self.saved(kind, id)?).ok()
+    }
+
+    fn saved(&self, kind: Kind, id: u32) -> Option<Vec<u8>> {
+        fs::read(self.picture_file(kind, id))
+            // Where earlier versions kept Digimon.
+            .or_else(|_| fs::read(self.folder.join(kind.folder()).join(format!("{id}.png"))))
+            .ok()
     }
 
     /// The moving picture, if there is one for this monster.
     pub fn animation(&self, kind: Kind, id: u32) -> Result<Animation> {
-        if kind != Kind::Pokemon {
-            return Err("no animations of Digimon".into());
+        if kind == Kind::Digimon {
+            return self.digimon_animation(id);
         }
         let file = self.picture_file(kind, id).with_extension("gif");
         let url = format!("{POKEMON_PICTURES}/versions/generation-v/black-white/animated/{id}.gif");
         self.cached(&file, &url, None, Animation::decode)
     }
 
+    fn digimon_animation(&self, id: u32) -> Result<Animation> {
+        let digimon = self.digimon()?.into_iter().find(|d| d.id == Some(id));
+        let digimon = digimon.ok_or("not in the list")?;
+        let frames = digimon.frames.ok_or("no pictures")?;
+        let folder = self.picture_file(Kind::Digimon, id).with_extension("");
+        let load = |action: &str, count: usize| -> Result<Vec<Vec<u8>>> {
+            let frame = |i| {
+                let file = folder.join(format!("{action}-{i:03}.png"));
+                let url = digimon.frame_url(action, i);
+                self.cached(&file, &url, None, |bytes| {
+                    image::load_from_memory(bytes)?;
+                    Ok(bytes.to_vec())
+                })
+            };
+            (0..count).map(frame).collect()
+        };
+        digimon_animation(
+            &load("idle", frames.idle)?,
+            &load("walking", frames.walking)?,
+        )
+    }
+
     fn picture_file(&self, kind: Kind, id: u32) -> PathBuf {
-        self.folder.join(kind.folder()).join(format!("{id}.png"))
+        let folder = match kind {
+            Kind::Pokemon => kind.folder(),
+            // Not where earlier versions kept different pictures.
+            Kind::Digimon => "digimon-up",
+        };
+        self.folder.join(folder).join(format!("{id}.png"))
+    }
+
+    fn download(&self, url: &str) -> Result<Vec<u8>> {
+        Ok(self.agent.get(url).call()?.body_mut().read_to_vec()?)
     }
 
     /// Reads the saved copy, or downloads one if it is missing, broken or
@@ -153,7 +255,7 @@ impl Store {
             return Ok(value);
         }
         let download = || {
-            let bytes = self.agent.get(url).call()?.body_mut().read_to_vec()?;
+            let bytes = self.download(url)?;
             let value = parse(&bytes)?;
             // Not being able to save only means downloading again next time.
             let _ = write_file(file, &bytes);
@@ -182,7 +284,53 @@ pub fn write_file(file: &Path, bytes: &[u8]) -> Result<()> {
     Ok(fs::rename(&temporary, file)?)
 }
 
-fn parse_digimon(json: &[u8]) -> Result<Vec<Monster>> {
+impl Digimon {
+    /// `None` if there are no pictures.
+    fn monster(&self) -> Option<Monster> {
+        self.frames?;
+        let (name, english) = (&self.name.ko, &self.name.en);
+        let url = self.frame_url("idle", 0);
+        Some(Monster::new(Kind::Digimon, self.id?, name, english, url))
+    }
+
+    fn frame_url(&self, action: &str, index: usize) -> String {
+        format!("{DIGIMON}/baked/{}/{action}/f_{index:03}.png", self.folder)
+    }
+}
+
+fn parse_digimon(json: &[u8]) -> Result<Vec<Digimon>> {
+    let list: Vec<Digimon> = serde_json::from_slice(json)?;
+    if list.is_empty() {
+        return Err("디지몬 목록을 읽을 수 없어요".into());
+    }
+    Ok(list)
+}
+
+/// Turns the frames of a Digimon, which all share one canvas, into pictures
+/// like those of Pokémon: facing left and without a shadow.
+fn digimon_animation(idle: &[Vec<u8>], walking: &[Vec<u8>]) -> Result<Animation> {
+    let frame = |bytes: &[u8]| -> Result<RgbaImage> {
+        let mut picture = image::load_from_memory(bytes)?.into_rgba8();
+        for pixel in picture.pixels_mut() {
+            let [r, g, b, a] = pixel.0;
+            if a < 255 && r.max(g).max(b) <= DARKEST_SHADOW {
+                pixel.0 = [0; 4];
+            }
+        }
+        Ok(image::imageops::flip_horizontal(&picture))
+    };
+    let idle = idle.iter().map(|b| frame(b));
+    let walking = walking.iter().map(|b| frame(b));
+    let (idle, walking) = (
+        idle.collect::<Result<_>>()?,
+        walking.collect::<Result<_>>()?,
+    );
+    // Each is shown for 62.5 milliseconds.
+    Animation::new(idle, walking, |i| (i as u64 + 1) * 125 / 2)
+}
+
+/// Reads the list from Digi-API that earlier versions saved.
+fn parse_former_digimon(json: &[u8]) -> Result<Vec<Monster>> {
     #[derive(Deserialize)]
     struct Page {
         content: Vec<Entry>,
@@ -191,16 +339,12 @@ fn parse_digimon(json: &[u8]) -> Result<Vec<Monster>> {
     struct Entry {
         id: u32,
         name: String,
-        image: String,
     }
     let page: Page = serde_json::from_slice(json)?;
-    if page.content.is_empty() {
-        return Err("디지몬 목록을 읽을 수 없어요".into());
-    }
     Ok(page
         .content
         .into_iter()
-        .map(|e| Monster::new(Kind::Digimon, e.id, &e.name, "", e.image))
+        .map(|e| Monster::new(Kind::Digimon, e.id, &e.name, "", String::new()))
         .collect())
 }
 
@@ -268,17 +412,68 @@ mod tests {
 
     #[test]
     fn reads_the_digimon_list() {
-        let json = r#"{"content":[{"id":1,"name":"Agumon","href":"h",
-            "image":"https://digi-api.com/images/digimon/w/Agumon.png"}],"pageable":{}}"#;
+        let json = r#"[{"folder":"agumon","id":289,"name":{"ko":"아구몬","en":"Agumon"},
+            "stage":{"ko":"성장기"},"frames":{"idle":13,"walking":12,"attack":16}},
+            {"folder":"tri","name":{"ko":"트리","en":"Tri"}}]"#;
         let list = parse_digimon(json.as_bytes()).unwrap();
-        assert_eq!((list[0].id, list[0].name.as_str()), (1, "Agumon"));
-        assert_eq!(list[0].kind, Kind::Digimon);
-        assert_eq!(
-            list[0].image_url,
-            "https://digi-api.com/images/digimon/w/Agumon.png"
+        let monsters: Vec<_> = list.iter().filter_map(Digimon::monster).collect();
+        assert_eq!(monsters.len(), 1, "only with pictures");
+        assert_eq!((monsters[0].id, monsters[0].name.as_str()), (289, "아구몬"));
+        assert!(monsters[0].matches("아구") && monsters[0].matches("agu"));
+        assert!(
+            monsters[0]
+                .image_url
+                .ends_with("/baked/agumon/idle/f_000.png")
         );
-        assert!(parse_digimon(br#"{"content":[]}"#).is_err());
+        assert!(parse_digimon(b"[]").is_err());
         assert!(parse_digimon(b"<html>").is_err());
+    }
+
+    #[test]
+    fn former_digimon_stay_in_the_dex() {
+        let folder = std::env::temp_dir().join(format!("termimon-former-{}", std::process::id()));
+        let store = Store {
+            agent: http::agent(),
+            folder: folder.clone(),
+        };
+        let new = r#"[{"folder":"a","id":1,"name":{"ko":"새이름","en":"A"},"frames":{"idle":1,"walking":1}}]"#;
+        let old =
+            r#"{"content":[{"id":1,"name":"A","image":"i"},{"id":2,"name":"B","image":"i"}]}"#;
+        write_file(&folder.join(DIGIMON_LIST), new.as_bytes()).unwrap();
+        write_file(&folder.join("digimon.json"), old.as_bytes()).unwrap();
+        let mut png = Cursor::new(vec![]);
+        let picture = RgbaImage::from_pixel(3, 3, image::Rgba([9, 99, 9, 255]));
+        picture.write_to(&mut png, ImageFormat::Png).unwrap();
+        write_file(&folder.join("digimon/2.png"), png.get_ref()).unwrap();
+
+        let names = |list: Vec<Monster>| list.into_iter().map(|m| m.name).collect::<Vec<_>>();
+        assert_eq!(names(store.list(Kind::Digimon).unwrap()), ["새이름"]);
+        let all = store.list_with_former(Kind::Digimon).unwrap();
+        assert!(
+            store.picture(&all[1]).is_ok(),
+            "the old picture still works"
+        );
+        assert_eq!(names(all), ["새이름", "B"]);
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn digimon_face_left_without_a_shadow() {
+        let frame = |foot: u32| {
+            let mut picture = RgbaImage::new(20, 10);
+            // The head is on the right.
+            picture.put_pixel(12, 2, image::Rgba([200, 0, 0, 255]));
+            picture.put_pixel(foot, 6, image::Rgba([0, 0, 0, 255]));
+            picture.put_pixel(5, 9, image::Rgba([0, 0, 0, 168]));
+            let mut png = Cursor::new(vec![]);
+            picture.write_to(&mut png, ImageFormat::Png).unwrap();
+            png.into_inner()
+        };
+        let a = digimon_animation(&[frame(8)], &[frame(8), frame(10)]).unwrap();
+        assert!(a.pictures.iter().all(|p| p.dimensions() == (5, 5)));
+        assert_eq!(a.pictures[0].get_pixel(0, 0).0, [200, 0, 0, 255]);
+        assert_eq!(a.pictures[0].get_pixel(4, 4).0, [0, 0, 0, 255]);
+        assert_eq!((a.at(70, false), a.at(0, true), a.at(70, true)), (0, 0, 1));
     }
 
     #[test]

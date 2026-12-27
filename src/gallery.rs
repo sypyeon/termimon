@@ -298,19 +298,24 @@ pub fn choose(gallery: Gallery) -> Result<Option<Partner>> {
     let store = Arc::new(Store::new()?);
     let queue = CloseOnDrop(Arc::default());
     let (loaded, inbox) = channel();
-    start_downloads(&store, &queue.0, &loaded);
+    let former = gallery.levels.is_some();
+    start_downloads(&store, &queue.0, &loaded, former);
 
     let _screen = FullScreen::enter()?;
     browse(gallery, &queue.0, &inbox)
 }
 
-fn start_downloads(store: &Arc<Store>, queue: &Arc<Queue>, loaded: &Sender<Loaded>) {
+/// Includes `former` monsters, which can no longer be found, only for the dex.
+fn start_downloads(store: &Arc<Store>, queue: &Arc<Queue>, loaded: &Sender<Loaded>, former: bool) {
     for kind in [Kind::Pokemon, Kind::Digimon] {
         let (store, loaded) = (store.clone(), loaded.clone());
         thread::spawn(move || {
-            let list = store
-                .list(kind)
-                .map_err(|e| format!("불러오지 못했어요: {e}"));
+            let list = if former {
+                store.list_with_former(kind)
+            } else {
+                store.list(kind)
+            };
+            let list = list.map_err(|e| format!("불러오지 못했어요: {e}"));
             let _ = loaded.send(Loaded::List(kind, list));
         });
     }

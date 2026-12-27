@@ -301,7 +301,8 @@ impl Desktop {
             return Ok(());
         }
         let left = self.walker.facing_left();
-        let index = self.animation.at(self.born.elapsed().as_millis() as u64);
+        let time = self.born.elapsed().as_millis() as u64;
+        let index = self.animation.at(time, self.walker.is_walking());
         let at = self.walker.at();
         if self.worn != Some((left, index)) {
             self.worn = Some((left, index));

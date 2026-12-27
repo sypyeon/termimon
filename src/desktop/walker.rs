@@ -134,6 +134,10 @@ impl Walker {
     pub fn at(&self) -> (i32, i32) {
         self.at
     }
+    pub fn is_walking(&self) -> bool {
+        self.walking && !self.held && !self.paused && self.at.1 >= self.floor()
+    }
+
     pub fn facing_left(&self) -> bool {
         self.facing_left
     }
@@ -168,6 +172,7 @@ mod tests {
                 0 => rested = true,
                 moved => {
                     assert_eq!(moved < 0, w.facing_left());
+                    assert!(w.is_walking());
                     left |= moved < 0;
                     right |= moved > 0;
                 }

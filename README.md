@@ -103,7 +103,7 @@ termimon -game
 
 - 커밋, 이슈, PR로 경험치를 얻으면 말풍선으로 알려 줍니다.
 - 펫의 투명한 부분을 클릭하면 뒤에 있는 창이 눌립니다.
-- 포켓몬은 움직이는 그림을 내려받아 씁니다. 디지몬은 정지 그림입니다.
+- 포켓몬은 움직이는 그림을 내려받아 씁니다. 디지몬은 서 있을 때와 걸을 때의 동작이 다릅니다.
 
 ### 동작
 
@@ -162,7 +162,7 @@ Linux, macOS, Windows 10 이상(Windows Terminal)이 목표입니다. Windows에
 ## 데이터 출처
 
 - 포켓몬: [PokeAPI](https://pokeapi.co)
-- 디지몬: [Digi-API](https://digi-api.com)
+- 디지몬: [digimon-up-sprites](https://github.com/sypyeon/digimon-up-sprites) ([원본](https://github.com/dannyphang/digimon-up-sprites))
 - 말풍선 글꼴: [갈무리](https://quiple.dev/galmuri) ([SIL Open Font License](assets/Galmuri-OFL.md))
 
 비공식 팬 프로젝트입니다. 포켓몬과 디지몬의 이름과 그림에 대한 권리는 각 권리자에게 있으며, 이 저장소에는 그림을 넣지 않고 실행할 때 내려받습니다.
