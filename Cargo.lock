@@ -1315,6 +1315,7 @@ dependencies = [
  "objc2-foundation",
  "objc2-quartz-core",
  "portable-pty",
+ "rustix",
  "serde",
  "serde_json",
  "unicode-width",

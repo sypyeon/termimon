@@ -11,8 +11,9 @@ pub type Rgb = [u8; 3];
 /// Rows of pixels; `None` is transparent.
 pub type Sprite = Vec<Vec<Option<Rgb>>>;
 
-/// Longest side of a monster, in pixels. One cell is 1 pixel wide and 2 tall.
-pub const MAX_SIDE: u32 = 16;
+/// Longest side of a monster drawn with characters, in pixels. One cell is 1
+/// pixel wide and 2 tall. Most icons fit without shrinking, so they stay sharp.
+pub const MAX_SIDE: u32 = 32;
 /// Samples per side taken from the original for each shrunken pixel.
 const SAMPLES: u32 = 8;
 
@@ -42,9 +43,8 @@ pub fn crop(img: &RgbaImage, (left, top, right, bottom): Bounds) -> RgbaImage {
     image::imageops::crop_imm(img, left, top, width, height).to_image()
 }
 
-/// Decodes an image and shrinks it to `max_side`.
-pub fn from_image(bytes: &[u8], max_side: u32) -> Result<Sprite> {
-    let img = decode(bytes)?;
+/// Turns a picture into pixels to paint, shrunk to `max_side` if larger.
+pub fn shrink(img: &RgbaImage, max_side: u32) -> Sprite {
     let (width, height) = img.dimensions();
     let scale = f64::from(width.max(height)) / f64::from(max_side);
     let scale = scale.max(1.0);
@@ -66,9 +66,9 @@ pub fn from_image(bytes: &[u8], max_side: u32) -> Result<Sprite> {
         let visible = samples.len() as u32 >= SAMPLES * SAMPLES * 2 / 5;
         visible.then(|| main_colour(&samples))
     };
-    Ok((0..out_height)
+    (0..out_height)
         .map(|y| (0..out_width).map(|x| pixel(x, y)).collect())
-        .collect())
+        .collect()
 }
 
 /// The colour that covers most of an area. Averaging would look blurry.
@@ -197,6 +197,10 @@ fn nearest_256(rgb: Rgb) -> u8 {
 mod tests {
     use super::*;
     use image::Rgba;
+
+    fn from_image(bytes: &[u8], max_side: u32) -> Result<Sprite> {
+        Ok(shrink(&decode(bytes)?, max_side))
+    }
 
     fn png(img: &RgbaImage) -> Vec<u8> {
         let mut bytes = std::io::Cursor::new(vec![]);

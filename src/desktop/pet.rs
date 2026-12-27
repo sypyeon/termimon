@@ -17,7 +17,7 @@ use crate::monsters::Store;
 use crate::partner::Partner;
 use crate::random::Random;
 use crate::settings::{self, Place, Settings, Size};
-use crate::{NO_PARTNER, PartnerWatch, Result, evolution, growth, look};
+use crate::{NO_PARTNER, PartnerWatch, Result, evolution, growth, look, partner};
 
 const TICK: Duration = Duration::from_millis(33);
 /// Ticks between checks for a new partner, screen size and so on.
@@ -100,6 +100,7 @@ pub fn run(partner_file: &Path) -> Result<u8> {
     let announcements = sender.clone();
     // As in the terminal, `termimon -status` reports any problem with this.
     thread::spawn(move || growth::watch(|m| announcements.send(News::Announce(m)).is_ok()));
+    thread::spawn(partner::renew);
 
     let mut desktop = Desktop::new(system, partner, sender)?;
     // `background::start` waits for this.
@@ -449,7 +450,7 @@ fn above(pet: (i32, i32), pet_size: (i32, i32), size: (i32, i32), area: Area) ->
 /// The full-size picture, or the small saved one if that is gone.
 fn original(partner: &Partner) -> RgbaImage {
     let store = Store::new().ok();
-    let saved = store.and_then(|s| s.saved_original(partner.kind, partner.id));
+    let saved = store.and_then(|s| s.saved_desktop_picture(partner.kind, partner.id));
     saved.unwrap_or_else(|| {
         let sprite = &partner.sprite;
         let (width, height) = (sprite[0].len() as u32, sprite.len() as u32);

@@ -27,6 +27,8 @@ termimon --settings
 | 크기 | 작게, 보통, 크게 |
 | 펫 | 보이기, 숨기기 |
 | 자동 실행 (Linux, macOS) | 터미널을 열 때마다 저절로 시작하기 |
+| 성장 속도 | 느림, 보통, 빠름 |
+| 개발 모드 | 켜면 레벨을 바로 바꿀 수 있음 |
 
 파트너 바꾸기, 진화, 도감, 게임도 여기서 열 수 있습니다.
 
@@ -38,7 +40,7 @@ termimon --settings
 termimon -select
 ```
 
-방향키로 고르고 Enter로 선택합니다. 글자를 입력하면 이름이나 번호로 검색하고, Tab으로 포켓몬과 디지몬을 오갑니다. 이름은 한국어와 영어 모두 됩니다. termimon이 켜져 있으면 펫이 바로 바뀝니다.
+방향키로 고르고 Enter로 선택합니다. 글자를 입력하면 이름이나 번호로 검색하고, Tab으로 포켓몬과 디지몬을 오갑니다. 이름은 한국어와 영어 모두 됩니다. termimon이 켜져 있으면 펫이 바로 바뀝니다. 글자로 그리는 터미널에서는 창을 키우면 그림도 커져서 더 또렷합니다.
 
 ### 진화
 
@@ -75,6 +77,8 @@ termimon -dex
 termimon -status
 ```
 
+- 설정의 **성장 속도**로 경험치와 하루 한도를 함께 바꿉니다. 느림은 절반, 빠름은 3배입니다.
+- 설정에서 **개발 모드**를 켜면 레벨을 바로 올리고 내릴 수 있습니다. 모드를 꺼도 바꾼 레벨은 그대로입니다.
 - 경험치는 그때의 파트너에게 쌓이며, 몬스터마다 따로 저장됩니다.
 - 처음 실행하기 7일 전 활동부터 셉니다.
 
@@ -126,7 +130,7 @@ termimon -game
 
 ## 선명한 그림
 
-이미지를 표시할 수 있는 터미널에서는 펫을 원본 도트 그림 그대로 보여 줘요. 시작할 때 터미널에 물어보고 알아서 골라요.
+이미지를 표시할 수 있는 터미널에서는 펫을 원본 도트 그림 그대로 보여 줘요. Kitty 방식이면 선택 화면과 도감도 그렇게 보여 줘요. 시작할 때 터미널에 물어보고 알아서 골라요.
 
 - Kitty 방식: Kitty, Ghostty, WezTerm, Konsole
 - Sixel 방식: iTerm2, 최신 Windows Terminal, xterm
@@ -161,6 +165,8 @@ termimon은 셸을 가상 터미널(PTY) 안에서 실행하고, 출력을 그�
 
 테스트는 `cargo test`로 실행합니다.
 
+브랜치는 둘로 나눕니다. `main`은 확인이 끝난 버전이고, 새 기능은 먼저 `develop`에 들어갑니다.
+
 ## 지원 환경
 
 Linux, macOS, Windows 10 이상(Windows Terminal)이 목표입니다. Windows에서는 지금 `cmd.exe`가 실행됩니다.
@@ -175,7 +181,7 @@ Linux, macOS, Windows 10 이상(Windows Terminal)이 목표입니다. Windows에
 
 ## 데이터 출처
 
-- 포켓몬: [PokeAPI](https://pokeapi.co)
+- 포켓몬: [PokeAPI](https://pokeapi.co), 808번부터의 터미널 아이콘은 [PokéSprite v2](https://github.com/darknesspwnsu/pokesprite-v2)
 - 디지몬: [digimon-up-sprites](https://github.com/sypyeon/digimon-up-sprites) ([원본](https://github.com/dannyphang/digimon-up-sprites))
 - 말풍선 글꼴: [갈무리](https://quiple.dev/galmuri) ([SIL Open Font License](assets/Galmuri-OFL.md))
 

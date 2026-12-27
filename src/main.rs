@@ -218,13 +218,15 @@ fn current_kind() -> Result<Kind> {
 /// Redraws the saved picture, in case a newer version draws it better.
 fn refresh_picture() -> Result<()> {
     let file = partner::path()?;
-    let Some(mut partner) = partner::load(&file) else {
+    let Some(partner) = partner::load(&file) else {
         return Ok(());
     };
-    let picture = Store::new()?.saved_picture(partner.kind, partner.id, sprite::MAX_SIDE);
-    if let Some(sprite) = picture.filter(|p| *p != partner.sprite) {
-        partner.sprite = sprite;
-        partner::save(&file, &partner)?;
+    let picture = Store::new()?.saved_picture(partner.kind, partner.id);
+    if let Some(picture) = picture {
+        let new = Partner::new(partner.kind, partner.id, partner.name.clone(), &picture);
+        if new != partner {
+            partner::save(&file, &new)?;
+        }
     }
     Ok(())
 }
@@ -266,6 +268,7 @@ fn run_shell() -> Result<u8> {
     // Failing to count commits is no reason to disturb the shell; the same
     // problem is reported by `termimon -status`.
     thread::spawn(move || growth::watch(|m| announcements.send(Event::Announce(m)).is_ok()));
+    thread::spawn(partner::renew);
     thread::spawn(move || {
         let code = child
             .wait()
@@ -365,17 +368,13 @@ fn play(
 
 /// Shows the original picture if possible, and text blocks otherwise.
 fn frames(partner: &Partner, size: Size, support: Support) -> Frames {
-    let (rows, cols) = size.cells();
     let store = Store::new().ok();
+    let saved = store.and_then(|s| s.saved_picture(partner.kind, partner.id));
     let images = || {
         support.protocol?;
-        let original = store.as_ref()?.saved_original(partner.kind, partner.id)?;
-        Frames::images(&original, (rows, cols), support)
+        Frames::images(saved.as_ref()?, size.cells(), support)
     };
-    let blocks = || {
-        let store = store.as_ref()?;
-        store.saved_picture(partner.kind, partner.id, cols)
-    };
+    let blocks = || Some(sprite::shrink(saved.as_ref()?, size.blocks()));
     images().unwrap_or_else(|| Frames::text(blocks().unwrap_or_else(|| partner.sprite.clone())))
 }
 

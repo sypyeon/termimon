@@ -59,6 +59,47 @@ pub fn listen(mut receive: impl FnMut(Duration) -> Option<Vec<u8>>) -> (Support,
     (support, answers.typed)
 }
 
+/// Asks the terminal what it can do. Only for screens of our own, before
+/// anything else reads the keyboard; keys pressed meanwhile are lost.
+#[cfg(unix)]
+pub fn ask() -> Support {
+    use rustix::event::{PollFd, PollFlags, Timespec, poll};
+    use std::io::Write;
+
+    let mut stdout = std::io::stdout();
+    if stdout
+        .write_all(QUESTION)
+        .and_then(|()| stdout.flush())
+        .is_err()
+    {
+        return Support::default();
+    }
+    let receive = |wait: Duration| {
+        let input = rustix::stdio::stdin();
+        let wait = Timespec::try_from(wait).ok()?;
+        let ready = poll(&mut [PollFd::new(&input, PollFlags::IN)], Some(&wait));
+        ready.ok().filter(|&n| n > 0)?;
+        let mut bytes = vec![0; 1024];
+        let length = rustix::io::read(input, &mut bytes)
+            .ok()
+            .filter(|&n| n > 0)?;
+        bytes.truncate(length);
+        Some(bytes)
+    };
+    listen(receive).0
+}
+
+/// The console has no simple way to wait for the answers.
+#[cfg(not(unix))]
+pub fn ask() -> Support {
+    Support::default()
+}
+
+/// Takes every picture off the screen, but keeps them in Kitty's memory.
+pub fn hide_all(out: &mut Vec<u8>) {
+    out.extend_from_slice(b"\x1b_Ga=d,d=a,q=2\x1b\\");
+}
+
 #[derive(Default)]
 struct Answers {
     support: Support,

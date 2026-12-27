@@ -50,12 +50,22 @@ impl Speed {
 }
 
 impl Size {
-    /// Largest height and width in a terminal, in cells.
+    /// Largest height and width of a real picture in a terminal, in cells.
     pub fn cells(self) -> (u32, u32) {
         match self {
             Size::Small => (5, 10),
             Size::Medium => (8, 16),
             Size::Large => (12, 24),
+        }
+    }
+
+    /// Longest side when drawn with characters, in pixels. Those are as wide
+    /// as a cell, so anything recognisable needs more room.
+    pub fn blocks(self) -> u32 {
+        match self {
+            Size::Small => 16,
+            Size::Medium => 24,
+            Size::Large => 32,
         }
     }
 }

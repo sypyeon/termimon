@@ -22,7 +22,7 @@ impl Home {
         let n = NEXT.fetch_add(1, Ordering::Relaxed);
         let home = Home(std::env::temp_dir().join(format!("termimon-{}-{n}", std::process::id())));
         let names = "id,language,name,genus\n1,3,이상해씨,x\n25,3,피카츄,x\n25,9,Pikachu,x\n";
-        std::fs::create_dir_all(home.cache().join("pokemon")).unwrap();
+        std::fs::create_dir_all(home.cache().join("pokemon-icon")).unwrap();
         std::fs::write(home.cache().join("pokemon.csv"), names).unwrap();
         let species = "id,evolves_from_species_id\n1,\n2,\n25,2\n";
         std::fs::write(home.cache().join("pokemon_species.csv"), species).unwrap();
@@ -30,7 +30,7 @@ impl Home {
         std::fs::write(home.cache().join("pokemon_evolution.csv"), evolutions).unwrap();
         for id in [1, 25] {
             image::RgbaImage::from_pixel(8, 8, image::Rgba([200, 180, 40, 255]))
-                .save(home.cache().join(format!("pokemon/{id}.png")))
+                .save(home.cache().join(format!("pokemon-icon/{id}.png")))
                 .unwrap();
         }
         home
@@ -42,6 +42,9 @@ impl Home {
         let row = "[[1,2,3],[1,2,3],[1,2,3],[1,2,3]]";
         let partner = format!(r#"{{"kind":"Pokemon","id":2,"name":"x","sprite":[{row},{row}]}}"#);
         std::fs::write(home.partner(), partner).unwrap();
+        image::RgbaImage::from_pixel(4, 2, image::Rgba([1, 2, 3, 255]))
+            .save(home.cache().join("pokemon-icon/2.png"))
+            .unwrap();
         home
     }
 
@@ -407,8 +410,8 @@ fn status_needs_a_partner() {
 fn an_outdated_saved_picture_is_redrawn_on_start() {
     let home = Home::with_partner();
     std::fs::copy(
-        home.cache().join("pokemon/1.png"),
-        home.cache().join("pokemon/2.png"),
+        home.cache().join("pokemon-icon/1.png"),
+        home.cache().join("pokemon-icon/2.png"),
     )
     .unwrap();
     for args in [&["-game"][..], &[]] {
@@ -455,8 +458,8 @@ fn snake_game_ends_at_the_wall() {
 fn shows_real_pictures_when_the_terminal_can() {
     let home = Home::with_partner();
     std::fs::copy(
-        home.cache().join("pokemon/1.png"),
-        home.cache().join("pokemon/2.png"),
+        home.cache().join("pokemon-icon/1.png"),
+        home.cache().join("pokemon-icon/2.png"),
     )
     .unwrap();
     let mut s = Session::start(&home, &[], &[]);

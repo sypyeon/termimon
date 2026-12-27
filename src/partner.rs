@@ -3,11 +3,12 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use image::RgbaImage;
 use serde::{Deserialize, Serialize};
 
 use crate::Result;
-use crate::monsters::{Kind, write_file};
-use crate::sprite::Sprite;
+use crate::monsters::{Kind, Store, write_file};
+use crate::sprite::{self, Sprite};
 
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
 pub struct Partner {
@@ -27,9 +28,35 @@ pub fn folder() -> Result<PathBuf> {
 }
 
 impl Partner {
+    pub fn new(kind: Kind, id: u32, name: String, picture: &RgbaImage) -> Self {
+        Partner {
+            kind,
+            id,
+            name,
+            sprite: sprite::shrink(picture, sprite::MAX_SIDE),
+        }
+    }
+
     pub fn key(&self) -> String {
         self.kind.key(self.id)
     }
+}
+
+/// Gets the picture of a partner chosen in an earlier version, which used
+/// others. The pet notices by itself.
+pub fn renew() -> Result<()> {
+    let file = path()?;
+    let Some(old) = load(&file) else {
+        return Ok(());
+    };
+    let Some(picture) = Store::new()?.missing_picture(old.kind, old.id)? else {
+        return Ok(());
+    };
+    // The user may have chosen another one meanwhile.
+    if let Some(now) = load(&file).filter(|p| p.key() == old.key()) {
+        save(&file, &Partner::new(now.kind, now.id, now.name, &picture))?;
+    }
+    Ok(())
 }
 
 /// `None` when nothing has been chosen yet or the file is unusable.

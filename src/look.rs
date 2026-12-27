@@ -19,6 +19,22 @@ pub enum Look {
 }
 
 impl Look {
+    /// A real picture that stands still, in a space of this many rows and
+    /// columns. `None` if the terminal cannot show it.
+    pub fn picture(
+        picture: &RgbaImage,
+        space: (u16, u16),
+        support: Support,
+        id: u32,
+    ) -> Option<Self> {
+        let cell = support.cell.unwrap_or(USUAL_CELL);
+        let space = (u32::from(space.0), u32::from(space.1));
+        let picture = fill(picture, (space.1 * cell.1, space.0 * cell.0));
+        let canvas = on_whole_cells(&picture, cell, 0, false);
+        let canvas = Canvas::new(id, &canvas, cell, support.protocol?);
+        Some(Look::Image(Rc::new(canvas.ok()?)))
+    }
+
     /// Height and width in cells.
     pub fn cells(&self) -> (u16, u16) {
         match self {
@@ -26,6 +42,11 @@ impl Look {
             Look::Image(canvas) => (canvas.rows, canvas.cols),
         }
     }
+}
+
+/// A number to start counting pictures from.
+pub fn first_id() -> u32 {
+    1_000_000 + Random::from_clock().below(1_000_000_000) as u32
 }
 
 /// Every look needed for walking. All have the same size.
@@ -60,10 +81,15 @@ impl Frames {
         let left = fill(facing_left, (space.1 * cell.1, space.0 * cell.0));
         let right = imageops::flip_horizontal(&left);
         // Other programs number their pictures too, usually from 1.
-        let mut id = 1_000_000 + Random::from_clock().below(1_000_000_000) as u32;
+        let mut id = first_id();
         let mut look = |picture: &RgbaImage, hopping| {
             id += 1;
-            let canvas = Canvas::new(id, &on_whole_cells(picture, cell, hopping), cell, protocol);
+            let canvas = Canvas::new(
+                id,
+                &on_whole_cells(picture, cell, cell.0 / 2, hopping),
+                cell,
+                protocol,
+            );
             Some(Look::Image(Rc::new(canvas.ok()?)))
         };
         Some(Frames {
@@ -91,9 +117,8 @@ pub fn fill(picture: &RgbaImage, space: (u32, u32)) -> RgbaImage {
         .into_rgba8()
 }
 
-/// Pads a picture to whole cells, with room to hop by half a cell.
-fn on_whole_cells(picture: &RgbaImage, cell: (u32, u32), hopping: bool) -> RgbaImage {
-    let hop = cell.0 / 2;
+/// Pads a picture to whole cells, with room to hop this high.
+fn on_whole_cells(picture: &RgbaImage, cell: (u32, u32), hop: u32, hopping: bool) -> RgbaImage {
     let (width, height) = picture.dimensions();
     let full_width = width.div_ceil(cell.1) * cell.1;
     let full_height = (height + hop).div_ceil(cell.0) * cell.0;
@@ -127,8 +152,8 @@ mod tests {
     fn hopping_changes_neither_size_nor_picture() {
         let picture = RgbaImage::from_pixel(33, 47, Rgba([9, 9, 9, 255]));
         let solid = |c: &RgbaImage| c.pixels().filter(|p| p[3] > 0).count();
-        let low = on_whole_cells(&picture, (20, 10), false);
-        let high = on_whole_cells(&picture, (20, 10), true);
+        let low = on_whole_cells(&picture, (20, 10), 10, false);
+        let high = on_whole_cells(&picture, (20, 10), 10, true);
         assert_eq!(low.dimensions(), (40, 60));
         assert_eq!(high.dimensions(), (40, 60));
         assert_eq!((solid(&low), solid(&high)), (33 * 47, 33 * 47));

@@ -9,18 +9,23 @@ use std::time::Duration;
 
 use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use crossterm::terminal;
+use image::RgbaImage;
 use unicode_width::UnicodeWidthStr;
 
 use crate::Result;
+use crate::graphics::{self, Protocol, Support};
+use crate::look::{self, Look};
 use crate::monsters::{Kind, Monster, Store};
 use crate::partner::Partner;
 use crate::screen::{FullScreen, fit, show_frame, text};
-use crate::sprite::{Colours, MAX_SIDE, Sprite, cells, paint, push};
+use crate::sprite::{self, Colours, MAX_SIDE, move_to, paint, push};
 
-const CELL_WIDTH: u16 = MAX_SIDE as u16 + 4;
-const PICTURE_HEIGHT: u16 = MAX_SIDE as u16 / 2;
-/// The picture, its name and a blank line.
-const CELL_HEIGHT: u16 = PICTURE_HEIGHT + 2;
+/// Longest sides of pictures to choose from, in cells across. Larger ones are
+/// sharper when drawn with characters.
+const SIDES: [u16; 3] = [MAX_SIDE as u16, 24, SMALLEST];
+const SMALLEST: u16 = 16;
+/// Larger pictures are used only if at least this many fit on a page.
+const ENOUGH: usize = 6;
 const HEADER: u16 = 3;
 const FOOTER: u16 = 1;
 const SEARCH_LABEL: &str = " 검색: ";
@@ -35,9 +40,52 @@ pub enum Action {
 }
 
 pub enum Picture<'a> {
-    Ready(&'a Sprite),
+    Ready(&'a Look),
     Loading,
     Missing,
+}
+
+/// How the monsters are arranged.
+#[derive(Clone, Copy, PartialEq)]
+struct Grid {
+    /// At least one of each.
+    rows: usize,
+    columns: usize,
+    /// Longest side of a picture, in cells across.
+    side: u16,
+}
+
+impl Grid {
+    fn with_side((rows, cols): (u16, u16), side: u16) -> Self {
+        let mut grid = Grid {
+            rows: 1,
+            columns: 1,
+            side,
+        };
+        let down = rows.saturating_sub(HEADER + FOOTER) / grid.cell_height();
+        grid.rows = down.max(1).into();
+        grid.columns = (cols / grid.cell_width()).max(1).into();
+        grid
+    }
+
+    fn cell_width(self) -> u16 {
+        self.side + 4
+    }
+
+    fn picture_height(self) -> u16 {
+        self.side / 2
+    }
+
+    /// The picture, its name and a blank line.
+    fn cell_height(self) -> u16 {
+        self.picture_height() + 2
+    }
+
+    fn centred(self, out: &mut Vec<u8>, (row, col): (u16, u16), label: &str) {
+        let label = fit(label, self.cell_width() - 1);
+        let left = (self.cell_width() - label.width() as u16) / 2;
+        text(out, (row, col + left), &label, self.cell_width());
+    }
 }
 
 /// What is on the screen, independent of any real terminal.
@@ -52,6 +100,8 @@ pub struct Gallery {
     levels: Option<HashMap<String, u32>>,
     /// Shown instead of the two worlds, when only one is of interest.
     title: Option<String>,
+    /// Whether real pictures are shown, which are sharp at any size.
+    images: bool,
 }
 
 impl Gallery {
@@ -63,6 +113,7 @@ impl Gallery {
             selected: 0,
             levels: None,
             title: None,
+            images: false,
         }
     }
 
@@ -96,9 +147,18 @@ impl Gallery {
         }
     }
 
+    fn grid(&self, size: (u16, u16)) -> Grid {
+        let grids = SIDES.map(|side| Grid::with_side(size, side));
+        let large = grids.iter().find(|g| g.rows * g.columns >= ENOUGH);
+        match large {
+            Some(&grid) if !self.images => grid,
+            _ => Grid::with_side(size, SMALLEST),
+        }
+    }
+
     /// The monsters on the current page.
     pub fn visible(&self, size: (u16, u16)) -> Vec<&Monster> {
-        let (rows, columns) = grid(size);
+        let Grid { rows, columns, .. } = self.grid(size);
         let page = rows * columns;
         let first = self.selected / page * page;
         self.found().into_iter().skip(first).take(page).collect()
@@ -111,7 +171,7 @@ impl Gallery {
                 _ => Action::None,
             };
         }
-        let (rows, columns) = grid(size);
+        let Grid { rows, columns, .. } = self.grid(size);
         let last = self.found().len().saturating_sub(1);
         let back = |n: usize| self.selected.saturating_sub(n);
         let forward = |n: usize| (self.selected + n).min(last);
@@ -163,8 +223,9 @@ impl Gallery {
         picture: impl Fn(&Monster) -> Picture<'a>,
     ) -> Vec<u8> {
         let (rows, cols) = size;
+        let grid = self.grid(size);
         let mut out = vec![];
-        if rows < HEADER + CELL_HEIGHT + FOOTER || cols < 2 * CELL_WIDTH {
+        if rows < HEADER + grid.cell_height() + FOOTER || cols < 2 * grid.cell_width() {
             text(&mut out, (0, 0), "창을 조금 더 키워 주세요", cols);
             return out;
         }
@@ -201,23 +262,32 @@ impl Gallery {
             text(&mut out, (0, cols - 1 - count.len() as u16), &count, cols);
         }
 
-        let (_, columns) = grid(size);
+        let middle = grid.picture_height() / 2;
         for (i, monster) in self.visible(size).into_iter().enumerate() {
-            let row = HEADER + (i / columns) as u16 * CELL_HEIGHT;
-            let col = (i % columns) as u16 * CELL_WIDTH;
+            let row = HEADER + (i / grid.columns) as u16 * grid.cell_height();
+            let col = (i % grid.columns) as u16 * grid.cell_width();
             match picture(monster) {
-                Picture::Ready(sprite) => {
-                    let (height, width) = cells(sprite);
+                Picture::Ready(look) => {
+                    let (height, width) = look.cells();
                     let at = (
-                        row + PICTURE_HEIGHT.saturating_sub(height),
-                        col + CELL_WIDTH.saturating_sub(width) / 2,
+                        row + grid.picture_height().saturating_sub(height),
+                        col + grid.cell_width().saturating_sub(width) / 2,
                     );
-                    paint(sprite, at, colours, &mut out);
+                    match look {
+                        Look::Text(sprite) => paint(sprite, at, colours, &mut out),
+                        Look::Image(canvas) => {
+                            // Every time, since clearing the screen may
+                            // have removed it from the memory as well.
+                            canvas.upload(&mut out);
+                            move_to(at.0, at.1, &mut out);
+                            canvas.show(&mut out);
+                        }
+                    }
                     push(&mut out, format_args!("\x1b[m"));
                 }
-                Picture::Loading => centred(&mut out, (row + PICTURE_HEIGHT / 2, col), "…"),
+                Picture::Loading => grid.centred(&mut out, (row + middle, col), "…"),
                 Picture::Missing => {
-                    centred(&mut out, (row + PICTURE_HEIGHT / 2, col), "그림 없음");
+                    grid.centred(&mut out, (row + middle, col), "그림 없음");
                 }
             }
             let is_selected = found.get(self.selected).is_some_and(|m| m.id == monster.id);
@@ -229,7 +299,7 @@ impl Gallery {
                 Some(level) => format!(" Lv.{level} {} ", monster.name),
                 None => format!(" {} {} ", monster.id, monster.name),
             };
-            centred(&mut out, (row + PICTURE_HEIGHT, col), &name);
+            grid.centred(&mut out, (row + grid.picture_height(), col), &name);
             push(&mut out, format_args!("\x1b[m"));
         }
 
@@ -249,22 +319,62 @@ impl Gallery {
     }
 }
 
-/// Rows and columns of monsters that fit; at least one of each.
-fn grid((rows, cols): (u16, u16)) -> (usize, usize) {
-    let down = rows.saturating_sub(HEADER + FOOTER) / CELL_HEIGHT;
-    let across = cols / CELL_WIDTH;
-    (down.max(1).into(), across.max(1).into())
+/// Every picture that has arrived, and how it looks at the current size.
+struct Pictures {
+    support: Support,
+    /// `None` when the download failed.
+    all: HashMap<MonsterId, Option<RgbaImage>>,
+    looks: HashMap<(MonsterId, u16), Look>,
+    next_id: u32,
 }
 
-fn centred(out: &mut Vec<u8>, (row, col): (u16, u16), label: &str) {
-    let label = fit(label, CELL_WIDTH - 1);
-    let left = (CELL_WIDTH - label.width() as u16) / 2;
-    text(out, (row, col + left), &label, CELL_WIDTH);
+type MonsterId = (Kind, u32);
+
+impl Pictures {
+    fn new(support: Support) -> Self {
+        Pictures {
+            support,
+            all: HashMap::new(),
+            looks: HashMap::new(),
+            next_id: look::first_id(),
+        }
+    }
+
+    /// Gets a picture ready to be shown.
+    fn prepare(&mut self, id: MonsterId, side: u16) {
+        let Some(Some(picture)) = self.all.get(&id) else {
+            return;
+        };
+        if self.looks.contains_key(&(id, side)) {
+            return;
+        }
+        let image = Look::picture(picture, (side / 2, side), self.support, self.next_id);
+        self.next_id += 1;
+        let look = image.unwrap_or_else(|| Look::Text(sprite::shrink(picture, side.into())));
+        self.looks.insert((id, side), look);
+    }
+
+    fn get(&self, id: MonsterId, side: u16) -> Picture<'_> {
+        match (self.all.get(&id), self.looks.get(&(id, side))) {
+            (None, _) => Picture::Loading,
+            (_, Some(look)) => Picture::Ready(look),
+            _ => Picture::Missing,
+        }
+    }
+
+    /// Takes everything out of the terminal's memory.
+    fn forget(&self, out: &mut Vec<u8>) {
+        for look in self.looks.values() {
+            if let Look::Image(canvas) = look {
+                graphics::forget(canvas.id, out);
+            }
+        }
+    }
 }
 
 enum Loaded {
     List(Kind, List),
-    Picture((Kind, u32), Option<Sprite>),
+    Picture(MonsterId, Option<RgbaImage>),
 }
 
 /// Pictures waiting to be downloaded, most wanted last.
@@ -321,7 +431,16 @@ pub fn choose(gallery: Gallery) -> Result<Option<Partner>> {
     start_downloads(&store, &queue.0, &loaded, former);
 
     let _screen = FullScreen::enter()?;
-    browse(gallery, &queue.0, &inbox)
+    let mut support = graphics::ask();
+    // Sixels would have to be sent again with every key pressed.
+    support.protocol = support.protocol.filter(|p| *p == Protocol::Kitty);
+    support.cell = support.cell.or_else(crate::cell_size);
+    let mut pictures = Pictures::new(support);
+    let chosen = browse(gallery, &queue.0, &inbox, &mut pictures);
+    let mut out = vec![];
+    pictures.forget(&mut out);
+    show_frame(&out)?;
+    chosen
 }
 
 /// Includes `former` monsters, which can no longer be found, only for the dex.
@@ -358,10 +477,10 @@ fn browse(
     mut gallery: Gallery,
     queue: &Queue,
     inbox: &Receiver<Loaded>,
+    pictures: &mut Pictures,
 ) -> Result<Option<Partner>> {
     let colours = Colours::detect();
-    // `None` when the download failed.
-    let mut pictures = HashMap::<(Kind, u32), Option<Sprite>>::new();
+    gallery.images = pictures.support.protocol.is_some();
     let mut changed = true;
     loop {
         for item in inbox.try_iter() {
@@ -369,7 +488,7 @@ fn browse(
             match item {
                 Loaded::List(kind, list) => gallery.set_list(kind, list),
                 Loaded::Picture(id, picture) => {
-                    pictures.insert(id, picture);
+                    pictures.all.insert(id, picture);
                 }
             }
         }
@@ -380,15 +499,19 @@ fn browse(
             let missing = gallery.visible(size).into_iter().rev();
             queue.set(
                 missing
-                    .filter(|m| !pictures.contains_key(&(m.kind, m.id)))
+                    .filter(|m| !pictures.all.contains_key(&(m.kind, m.id)))
                     .cloned()
                     .collect(),
             );
-            let frame = gallery.render(size, colours, |m| match pictures.get(&(m.kind, m.id)) {
-                Some(Some(sprite)) => Picture::Ready(sprite),
-                Some(None) => Picture::Missing,
-                None => Picture::Loading,
-            });
+            let side = gallery.grid(size).side;
+            let mut frame = vec![];
+            if gallery.images {
+                graphics::hide_all(&mut frame);
+            }
+            for m in gallery.visible(size) {
+                pictures.prepare((m.kind, m.id), side);
+            }
+            frame.extend(gallery.render(size, colours, |m| pictures.get((m.kind, m.id), side)));
             show_frame(&frame)?;
         }
 
@@ -407,13 +530,8 @@ fn browse(
             Action::Quit => return Ok(None),
             Action::Choose(m) => {
                 // Ignored until its picture is here, which takes a moment.
-                if let Some(Some(sprite)) = pictures.remove(&(m.kind, m.id)) {
-                    return Ok(Some(Partner {
-                        kind: m.kind,
-                        id: m.id,
-                        name: m.name,
-                        sprite,
-                    }));
+                if let Some(Some(picture)) = pictures.all.get(&(m.kind, m.id)) {
+                    return Ok(Some(Partner::new(m.kind, m.id, m.name, picture)));
                 }
             }
         }
@@ -457,7 +575,7 @@ mod tests {
     fn show(g: &Gallery, (rows, cols): (u16, u16)) -> String {
         let n = |v| std::num::NonZeroU16::new(v).unwrap();
         let mut t = vt100::Parser::new(n(rows), n(cols), 0);
-        let sprite = vec![vec![Some([1, 2, 3]); 16]; 16];
+        let sprite = Look::Text(vec![vec![Some([1, 2, 3]); 16]; 16]);
         t.process(&g.render((rows, cols), Colours::Full, |_| Picture::Ready(&sprite)));
         t.screen().contents()
     }
@@ -564,6 +682,40 @@ mod tests {
         assert_eq!(chosen(&mut g), Some(3));
         press(&mut g, &[Tab]);
         assert!(show(&g, SIZE).contains("아직 함께한 몬스터가 없어요"));
+    }
+
+    #[test]
+    fn pictures_grow_with_the_window() {
+        let mut g = gallery(100);
+        let sides = |g: &Gallery| [(24, 80), (34, 120), (45, 170)].map(|s| g.grid(s).side);
+        assert_eq!(sides(&g), [16, 24, 32]);
+        g.images = true;
+        assert_eq!(sides(&g), [16; 3], "real ones are sharp anyway");
+    }
+
+    #[test]
+    fn every_frame_brings_its_real_pictures() {
+        let support = Support {
+            protocol: Some(Protocol::Kitty),
+            cell: Some((20, 10)),
+        };
+        let mut g = gallery(2);
+        g.images = true;
+        let mut pictures = Pictures::new(support);
+        let picture = RgbaImage::from_pixel(20, 19, image::Rgba([9, 99, 9, 255]));
+        pictures.all.insert((Kind::Pokemon, 1), Some(picture));
+        pictures.all.insert((Kind::Pokemon, 2), None);
+        for _ in 0..2 {
+            for m in g.visible(SIZE) {
+                pictures.prepare((m.kind, m.id), 16);
+            }
+            let frame = g.render(SIZE, Colours::Full, |m| pictures.get((m.kind, m.id), 16));
+            let frame = String::from_utf8(frame).unwrap();
+            assert_eq!(frame.matches("a=t,").count(), 1);
+            assert_eq!(frame.matches("a=p,").count(), 1);
+            assert!(frame.contains("c=16,r=8,"), "eight times as large");
+            assert!(frame.contains("그림 없음"));
+        }
     }
 
     #[test]

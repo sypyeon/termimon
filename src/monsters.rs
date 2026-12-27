@@ -11,12 +11,16 @@ use serde::{Deserialize, Serialize};
 
 use crate::desktop::Animation;
 use crate::evolution::{self, Evolution};
-use crate::sprite::{self, Sprite};
+use crate::sprite;
 use crate::{Result, http};
 
 /// PokeAPI's own data repository: one file with every name, instead of a
 /// thousand API calls.
 const POKEMON_TABLES: &str = "https://raw.githubusercontent.com/PokeAPI/pokeapi/master/data/v2/csv";
+/// Icons of the newer Pokémon in the same style, at one exact version.
+const NEW_ICONS: &str = "https://raw.githubusercontent.com/darknesspwnsu/pokesprite-v2/32ab52ea6b61871da34d9a3c61c7760c65a37af7/pokemon/regular";
+/// The last Pokémon with an icon from the seventh generation.
+const LAST_OLD_ICON: u32 = 807;
 const POKEMON_PICTURES: &str =
     "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon";
 /// One exact version of our own copy, so that nobody can change what is
@@ -203,11 +207,12 @@ impl Store {
         self.cached(&file, &url, None, parse_digimon)
     }
 
-    pub fn picture(&self, monster: &Monster) -> Result<Sprite> {
+    /// The picture for terminals.
+    pub fn picture(&self, monster: &Monster) -> Result<RgbaImage> {
         let file = self.picture_file(monster.kind, monster.id);
         if monster.kind == Kind::Digimon {
             if monster.image_url.is_empty() {
-                let saved = self.saved_picture(monster.kind, monster.id, sprite::MAX_SIDE);
+                let saved = self.saved_picture(monster.kind, monster.id);
                 return saved.ok_or_else(|| "no picture".into());
             }
             if !file.exists() {
@@ -218,37 +223,59 @@ impl Store {
                 write_file(&file, png.get_ref())?;
             }
         }
-        self.cached(&file, &monster.image_url, None, |bytes| {
-            sprite::from_image(bytes, sprite::MAX_SIDE)
-        })
+        self.cached(&file, &monster.image_url, None, sprite::decode)
     }
 
     /// Like `picture`, but never downloads.
-    pub fn saved_picture(&self, kind: Kind, id: u32, max_side: u32) -> Option<Sprite> {
-        let bytes = self.saved(kind, id)?;
-        sprite::from_image(&bytes, max_side).ok()
+    pub fn saved_picture(&self, kind: Kind, id: u32) -> Option<RgbaImage> {
+        let bytes = fs::read(self.picture_file(kind, id))
+            // Where earlier versions kept them.
+            .or_else(|_| fs::read(self.former_picture_file(kind, id)))
+            .ok()?;
+        sprite::decode(&bytes).ok()
     }
 
-    /// The original picture in full size, if it was downloaded before.
-    pub fn saved_original(&self, kind: Kind, id: u32) -> Option<RgbaImage> {
-        sprite::decode(&self.saved(kind, id)?).ok()
+    /// Downloads the picture of a monster chosen in an earlier version, which
+    /// used others. `None` if it is there already.
+    pub fn missing_picture(&self, kind: Kind, id: u32) -> Result<Option<RgbaImage>> {
+        if self.picture_file(kind, id).exists() {
+            return Ok(None);
+        }
+        let list = self.list(kind)?;
+        let monster = list.iter().find(|m| m.id == id);
+        monster.map(|m| self.picture(m)).transpose()
     }
 
-    fn saved(&self, kind: Kind, id: u32) -> Option<Vec<u8>> {
-        fs::read(self.picture_file(kind, id))
-            // Where earlier versions kept Digimon.
-            .or_else(|_| fs::read(self.folder.join(kind.folder()).join(format!("{id}.png"))))
-            .ok()
+    /// The larger picture for the desktop, if it was downloaded before.
+    pub fn saved_desktop_picture(&self, kind: Kind, id: u32) -> Option<RgbaImage> {
+        let large = match kind {
+            Kind::Pokemon => fs::read(self.former_picture_file(kind, id)).ok(),
+            Kind::Digimon => None,
+        };
+        large
+            .and_then(|bytes| sprite::decode(&bytes).ok())
+            .or_else(|| self.saved_picture(kind, id))
     }
 
-    /// The moving picture, if there is one for this monster.
+    /// The large moving picture for the desktop, or a still one if there is no
+    /// other.
     pub fn animation(&self, kind: Kind, id: u32) -> Result<Animation> {
         if kind == Kind::Digimon {
             return self.digimon_animation(id);
         }
-        let file = self.picture_file(kind, id).with_extension("gif");
+        let still = self.former_picture_file(kind, id);
+        let file = still.with_extension("gif");
         let url = format!("{POKEMON_PICTURES}/versions/generation-v/black-white/animated/{id}.gif");
         self.cached(&file, &url, None, Animation::decode)
+            .or_else(|_| {
+                let url = format!("{POKEMON_PICTURES}/{id}.png");
+                let picture = self.cached(&still, &url, None, sprite::decode)?;
+                Ok(Animation::still(picture))
+            })
+    }
+
+    fn former_picture_file(&self, kind: Kind, id: u32) -> PathBuf {
+        self.folder.join(kind.folder()).join(format!("{id}.png"))
     }
 
     fn digimon_animation(&self, id: u32) -> Result<Animation> {
@@ -275,7 +302,7 @@ impl Store {
 
     fn picture_file(&self, kind: Kind, id: u32) -> PathBuf {
         let folder = match kind {
-            Kind::Pokemon => kind.folder(),
+            Kind::Pokemon => "pokemon-icon",
             // Not where earlier versions kept different pictures.
             Kind::Digimon => "digimon-up",
         };
@@ -412,6 +439,28 @@ fn parse_former_digimon(json: &[u8]) -> Result<Vec<Monster>> {
         .collect())
 }
 
+/// The small icon, made for being shown at this size.
+fn icon_url(id: u32, english: &str) -> String {
+    if id <= LAST_OLD_ICON {
+        return format!("{POKEMON_PICTURES}/versions/generation-vii/icons/{id}.png");
+    }
+    let mut name = String::new();
+    for c in english.to_lowercase().chars() {
+        match c {
+            'é' => name.push('e'),
+            'a'..='z' | '0'..='9' => name.push(c),
+            '\'' | '’' => {}
+            _ if name.ends_with('-') => {}
+            _ => name.push('-'),
+        }
+    }
+    // The only one that is listed by its colours alone.
+    if name == "squawkabilly" {
+        name += "-green-plumage";
+    }
+    format!("{NEW_ICONS}/{name}.png")
+}
+
 /// Reads `id,language,name,genus` rows, preferring Korean names.
 fn parse_pokemon(csv: &str) -> Result<Vec<Monster>> {
     #[derive(Default)]
@@ -446,7 +495,7 @@ fn parse_pokemon(csv: &str) -> Result<Vec<Monster>> {
             } else {
                 n.korean
             };
-            let url = format!("{POKEMON_PICTURES}/{id}.png");
+            let url = icon_url(id, n.english);
             Monster::new(Kind::Pokemon, id, name, n.english, url)
         })
         .collect())
@@ -466,7 +515,22 @@ mod tests {
         let list = parse_pokemon(CSV).unwrap();
         let brief: Vec<_> = list.iter().map(|m| (m.id, m.name.as_str())).collect();
         assert_eq!(brief, [(1, "이상해씨"), (25, "피카츄"), (2000, "Newmon")]);
-        assert!(list[1].image_url.ends_with("/pokemon/25.png"));
+        assert!(list[1].image_url.ends_with("/generation-vii/icons/25.png"));
+    }
+
+    #[test]
+    fn newer_icons_go_by_name() {
+        let names = [
+            (807, "Zeraora", "icons/807.png"),
+            (808, "Meltan", "/meltan.png"),
+            (866, "Mr. Rime", "/mr-rime.png"),
+            (865, "Sirfetch’d", "/sirfetchd.png"),
+            (931, "Squawkabilly", "/squawkabilly-green-plumage.png"),
+            (984, "Great Tusk", "/great-tusk.png"),
+        ];
+        for (id, name, end) in names {
+            assert!(icon_url(id, name).ends_with(end), "{}", icon_url(id, name));
+        }
     }
 
     #[test]
