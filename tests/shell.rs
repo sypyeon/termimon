@@ -508,9 +508,8 @@ fn settings_change_a_running_pet() {
     shell.wait_for("pet", has_pet);
     let mut settings = Session::start(&home, &["--settings"], &[]);
     settings.wait_for("settings", |t| t.contains("보이기") && t.contains("Lv."));
-    // Past the place, which only some systems offer, to showing or hiding.
-    let rows = if cfg!(target_os = "linux") { 2 } else { 1 };
-    write!(settings.keyboard, "{}", "\x1b[B".repeat(rows)).unwrap();
+    // Past the place and the size, to showing or hiding.
+    write!(settings.keyboard, "\x1b[B\x1b[B").unwrap();
     write!(settings.keyboard, "\x1b[C").unwrap();
     settings.wait_for("outcome", |t| t.contains("펫을 숨겼어요"));
     shell.wait_for("no pet", |t| !has_pet(t));
