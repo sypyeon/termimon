@@ -98,7 +98,7 @@ pub struct Gallery {
     selected: usize,
     /// For the dex: the level of each monster to show, by `Monster::key`.
     levels: Option<HashMap<String, u32>>,
-    /// Shown instead of the two worlds, when only one is of interest.
+    /// Shown instead of all the kinds, when only one is of interest.
     title: Option<String>,
     /// Whether real pictures are shown, which are sharp at any size.
     images: bool,
@@ -193,10 +193,8 @@ impl Gallery {
                 0
             }
             KeyCode::Tab if self.title.is_none() => {
-                self.kind = match self.kind {
-                    Kind::Pokemon => Kind::Digimon,
-                    Kind::Digimon => Kind::Pokemon,
-                };
+                let next = Kind::ALL.iter().position(|k| *k == self.kind);
+                self.kind = Kind::ALL[next.map_or(0, |i| (i + 1) % Kind::ALL.len())];
                 self.query.clear();
                 0
             }
@@ -232,8 +230,8 @@ impl Gallery {
 
         let mut col = 1;
         let tabs = match &self.title {
-            Some(title) => vec![(self.kind, title.as_str())],
-            None => vec![(Kind::Pokemon, " 포켓몬 "), (Kind::Digimon, " 디지몬 ")],
+            Some(title) => vec![(self.kind, title.clone())],
+            None => Kind::ALL.map(|k| (k, format!(" {} ", k.label()))).into(),
         };
         for (kind, label) in tabs {
             let style = if kind == self.kind {
@@ -242,7 +240,7 @@ impl Gallery {
                 "\x1b[2m"
             };
             push(&mut out, format_args!("{style}"));
-            text(&mut out, (0, col), label, cols);
+            text(&mut out, (0, col), &label, cols);
             push(&mut out, format_args!("\x1b[m"));
             col += label.width() as u16 + 1;
         }
@@ -306,7 +304,7 @@ impl Gallery {
         let help = if self.title.is_some() {
             " ←↑↓→ 이동  Enter 진화  Esc 닫기"
         } else {
-            " ←↑↓→ 이동  Enter 선택  Tab 포켓몬/디지몬  PgUp/PgDn 넘기기  Esc 닫기"
+            " ←↑↓→ 이동  Enter 선택  Tab 종류 바꾸기  PgUp/PgDn 넘기기  Esc 닫기"
         };
         push(&mut out, format_args!("\x1b[2m"));
         text(&mut out, (rows - 1, 0), help, cols - 1);
@@ -445,7 +443,7 @@ pub fn choose(gallery: Gallery) -> Result<Option<Partner>> {
 
 /// Includes `former` monsters, which can no longer be found, only for the dex.
 fn start_downloads(store: &Arc<Store>, queue: &Arc<Queue>, loaded: &Sender<Loaded>, former: bool) {
-    for kind in [Kind::Pokemon, Kind::Digimon] {
+    for kind in Kind::ALL {
         let (store, loaded) = (store.clone(), loaded.clone());
         thread::spawn(move || {
             let list = if former {
@@ -645,6 +643,9 @@ mod tests {
         );
         press(&mut g, &[Tab]);
         assert_eq!(chosen(&mut g), Some(77));
+        g.set_list(Kind::Friend, Ok(crate::friends::list()));
+        press(&mut g, &[Tab]);
+        assert!(show(&g, SIZE).contains("친구") && show(&g, SIZE).contains("치와와"));
         press(&mut g, &[Tab]);
         assert_eq!(chosen(&mut g), Some(1));
     }

@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::desktop::Animation;
 use crate::evolution::{self, Evolution};
+use crate::friends;
 use crate::sprite;
 use crate::{Result, http};
 
@@ -39,10 +40,22 @@ const LIST_AGE: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 pub enum Kind {
     Pokemon,
     Digimon,
+    /// Our own, see `friends`.
+    Friend,
 }
 
 impl Kind {
-    /// Tells monsters apart across Pokémon and Digimon.
+    pub const ALL: [Kind; 3] = [Kind::Pokemon, Kind::Digimon, Kind::Friend];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Kind::Pokemon => "포켓몬",
+            Kind::Digimon => "디지몬",
+            Kind::Friend => "친구",
+        }
+    }
+
+    /// Tells monsters of different kinds apart.
     pub fn key(self, id: u32) -> String {
         format!("{}-{id}", self.folder())
     }
@@ -51,6 +64,7 @@ impl Kind {
         match self {
             Kind::Pokemon => "pokemon",
             Kind::Digimon => "digimon",
+            Kind::Friend => "friend",
         }
     }
 }
@@ -163,13 +177,16 @@ impl Store {
                 let digimon = self.digimon()?.into_iter();
                 Ok(digimon.filter_map(|d| d.monster()).collect())
             }
+            Kind::Friend => Ok(friends::list()),
         }
     }
 
     /// What a monster can become.
     pub fn evolutions(&self, kind: Kind, id: u32) -> Result<Vec<Evolution>> {
-        if kind == Kind::Digimon {
-            return Ok(digimon_evolutions(id, &self.digimon()?));
+        match kind {
+            Kind::Pokemon => {}
+            Kind::Digimon => return Ok(digimon_evolutions(id, &self.digimon()?)),
+            Kind::Friend => return Ok(vec![]),
         }
         let table = |name: &str| {
             let file = self.folder.join(format!("{name}.csv"));
@@ -209,6 +226,9 @@ impl Store {
 
     /// The picture for terminals.
     pub fn picture(&self, monster: &Monster) -> Result<RgbaImage> {
+        if monster.kind == Kind::Friend {
+            return friends::icon(monster.id);
+        }
         let file = self.picture_file(monster.kind, monster.id);
         if monster.kind == Kind::Digimon {
             if monster.image_url.is_empty() {
@@ -228,6 +248,9 @@ impl Store {
 
     /// Like `picture`, but never downloads.
     pub fn saved_picture(&self, kind: Kind, id: u32) -> Option<RgbaImage> {
+        if kind == Kind::Friend {
+            return friends::icon(id).ok();
+        }
         let bytes = fs::read(self.picture_file(kind, id))
             // Where earlier versions kept them.
             .or_else(|_| fs::read(self.former_picture_file(kind, id)))
@@ -238,7 +261,7 @@ impl Store {
     /// Downloads the picture of a monster chosen in an earlier version, which
     /// used others. `None` if it is there already.
     pub fn missing_picture(&self, kind: Kind, id: u32) -> Result<Option<RgbaImage>> {
-        if self.picture_file(kind, id).exists() {
+        if kind == Kind::Friend || self.picture_file(kind, id).exists() {
             return Ok(None);
         }
         let list = self.list(kind)?;
@@ -251,6 +274,7 @@ impl Store {
         let large = match kind {
             Kind::Pokemon => fs::read(self.former_picture_file(kind, id)).ok(),
             Kind::Digimon => None,
+            Kind::Friend => return Some(friends::animation(id).ok()?.pictures.swap_remove(0)),
         };
         large
             .and_then(|bytes| sprite::decode(&bytes).ok())
@@ -260,8 +284,10 @@ impl Store {
     /// The large moving picture for the desktop, or a still one if there is no
     /// other.
     pub fn animation(&self, kind: Kind, id: u32) -> Result<Animation> {
-        if kind == Kind::Digimon {
-            return self.digimon_animation(id);
+        match kind {
+            Kind::Pokemon => {}
+            Kind::Digimon => return self.digimon_animation(id),
+            Kind::Friend => return friends::animation(id),
         }
         let still = self.former_picture_file(kind, id);
         let file = still.with_extension("gif");
@@ -305,6 +331,7 @@ impl Store {
             Kind::Pokemon => "pokemon-icon",
             // Not where earlier versions kept different pictures.
             Kind::Digimon => "digimon-up",
+            Kind::Friend => kind.folder(),
         };
         self.folder.join(folder).join(format!("{id}.png"))
     }

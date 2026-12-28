@@ -52,7 +52,7 @@ termimon --settings
 termimon --select
 ```
 
-방향키로 고르고 Enter로 선택합니다. 글자를 입력하면 이름이나 번호로 검색하고, Tab으로 포켓몬과 디지몬을 오갑니다. 이름은 한국어와 영어 모두 됩니다. termimon이 켜져 있으면 펫이 바로 바뀝니다. 글자로 그리는 터미널에서는 창을 키우면 그림도 커져서 더 또렷합니다.
+방향키로 고르고 Enter로 선택합니다. 글자를 입력하면 이름이나 번호로 검색하고, Tab으로 포켓몬, 디지몬, 친구를 오갑니다. **친구**는 termimon에만 있는 캐릭터이고 진화하지 않습니다. 이름은 한국어와 영어 모두 됩니다. termimon이 켜져 있으면 펫이 바로 바뀝니다. 글자로 그리는 터미널에서는 창을 키우면 그림도 커져서 더 또렷합니다.
 
 ### 진화
 
@@ -165,6 +165,7 @@ termimon은 셸을 가상 터미널(PTY) 안에서 실행하고, 출력을 그�
 | `src/gallery.rs` | `--select` 선택 화면 |
 | `src/commits.rs` | 로컬 저장소에서 내 커밋 찾기 |
 | `src/github.rs` | GitHub에서 해결한 이슈와 병합된 PR 찾기 |
+| `src/friends.rs`, `assets/friends/` | termimon에만 있는 캐릭터 |
 | `src/evolution.rs` | 무엇으로, 몇 레벨에 진화하는지 |
 | `src/growth.rs` | 경험치, 레벨, 하루 한도 |
 | `src/games/` | 뱀, 타자 게임 |
@@ -202,4 +203,4 @@ Linux, macOS, Windows 10 이상(Windows Terminal)이 목표입니다. Windows에
 - 디지몬: [digimon-up-sprites](https://github.com/sypyeon/digimon-up-sprites) ([원본](https://github.com/dannyphang/digimon-up-sprites))
 - 말풍선 글꼴: [갈무리](https://quiple.dev/galmuri) ([SIL Open Font License](assets/Galmuri-OFL.md))
 
-비공식 팬 프로젝트입니다. 포켓몬과 디지몬의 이름과 그림에 대한 권리는 각 권리자에게 있으며, 이 저장소에는 그림을 넣지 않고 실행할 때 내려받습니다.
+비공식 팬 프로젝트입니다. 포켓몬과 디지몬의 이름과 그림에 대한 권리는 각 권리자에게 있으며, 이 저장소에는 그 그림을 넣지 않고 실행할 때 내려받습니다.

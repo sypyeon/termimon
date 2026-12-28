@@ -1,6 +1,7 @@
 mod commits;
 mod desktop;
 mod evolution;
+mod friends;
 mod gallery;
 mod games;
 mod github;
